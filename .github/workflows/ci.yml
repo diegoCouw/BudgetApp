@@ -24,8 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: '${{ env.NODE_VERSION }}', cache: npm }
       - run: npm ci
       - name: JavaScript-syntax
@@ -43,8 +43,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: '${{ env.NODE_VERSION }}', cache: npm }
       - run: npm ci
       - name: Tests met dekking (faalt onder de grens)
@@ -57,7 +57,7 @@ jobs:
         if: always()
         run: |
           { echo '### Testdekking'; echo '```'; grep -E '^(Statements|Branches|Functions|Lines|Tests:|.*\.js)' dekking.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: testdekking, path: coverage/, if-no-files-found: ignore, retention-days: 14 }
 
@@ -71,9 +71,9 @@ jobs:
       matrix:
         browser: [chromium, webkit]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 } # de updatetest start vanaf de echte versie 2.0.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: '${{ env.NODE_VERSION }}', cache: npm }
       - run: npm ci
       - name: Browser installeren
@@ -82,7 +82,7 @@ jobs:
         run: npx playwright test --project=${{ matrix.browser }}
       - name: Rapport bewaren bij fouten
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with: { name: 'playwright-${{ matrix.browser }}', path: playwright-report/, if-no-files-found: ignore, retention-days: 14 }
 
   # ── Build: precies deze bestanden worden later gepubliceerd ───────────────
@@ -93,14 +93,14 @@ jobs:
     outputs:
       version: ${{ steps.build.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: '${{ env.NODE_VERSION }}' }
       - id: build
         run: |
           npm run build
           echo "version=$(node -p "require('./dist/version.json').version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: site, path: dist/, if-no-files-found: error, retention-days: 14 }
 
   # ── Verplichte controle op main (branch protection) ───────────────────────
@@ -137,9 +137,9 @@ jobs:
     concurrency:
       group: deploy-production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { ref: gh-pages, path: pages }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: site, path: dist }
       - name: Volledige site vervangen
         working-directory: pages
@@ -159,7 +159,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: node scripts/verify-live.js https://diegocouw.github.io/BudgetApp/ "${{ needs.build.outputs.version }}"
 
   # ── Gemergte branches opruimen ────────────────────────────────────────────
@@ -171,7 +171,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - run: |
           git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'main|gh-pages|HEAD' | while read -r branch; do
