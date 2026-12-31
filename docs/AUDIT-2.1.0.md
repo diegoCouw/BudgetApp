@@ -7,7 +7,7 @@
 | Releasevoorwaarde | Resultaat | Bewijs |
 |---|---|---|
 | Bedragen en saldi automatisch gecontroleerd, ook bij opsplitsen en overschrijven | Gehaald | 17 invarianttests op willekeurige gegevens, scenario's A, B, C en E in Chromium en WebKit |
-| Geen dubbele boekingen, ook na maanden niet openen | Gehaald | Tien gelijktijdige boekingen gaven er één; drie maanden afwezig gaf precies drie boekingen; scenario D |
+| Geen dubbele boekingen, ook na maanden niet openen | Gehaald | Tien vensters die tegelijk drie openstaande maanden boekten, gaven precies drie boekingen; drie maanden afwezig ook; scenario D |
 | Volledige export terug op een schone installatie zonder verlies | Gehaald | Alle opslag gewist, back-up teruggezet: gegevens identiek; scenario G |
 
 ---
