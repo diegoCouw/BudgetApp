@@ -9,15 +9,11 @@ Thumbs.db
 # Dependencies
 node_modules/
 
-# .NET build output
-bin/
-obj/
-
 # Test output
 coverage/
-*.cobertura.xml
 
 # Build en Playwright
 dist/
 test-results/
+playwright-report/
 playwright-report/

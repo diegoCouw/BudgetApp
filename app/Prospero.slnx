@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/backend/">
-    <Project Path="backend/Prospero.Api.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="backend.Tests/Prospero.Api.Tests.csproj" />
-  </Folder>
-</Solution>

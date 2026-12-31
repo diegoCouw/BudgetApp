@@ -25,36 +25,41 @@ function donutSVG(segs, total) {
   return out + '</svg>';
 }
 
-function txHTML(tx) {
-  var isIncome   = tx.type === 'income';
+// ── Transactie in een lijst ──────────────────────────────────────────────────
+function accountById(id) { return _accounts.find(function (a) { return a.id === id; }) || null; }
+function accountName(id) {
+  var a = id ? accountById(id) : _accounts.find(function (x) { return x.type === 'zicht'; });
+  return a ? a.name : 'Verwijderde rekening';
+}
+
+function txMeta(tx) {
+  if (isIncomeTx(tx))         return { emoji: '💰', label: 'Inkomst', color: '#22C55E' };
+  if (tx.type === 'transfer') return { emoji: '⇄', label: 'Overschrijving', color: '#6366F1' };
+  return catById(tx.cat);
+}
+function txLabel(tx) { return txMeta(tx).label; }
+
+// showDate: voor lijsten die niet per dag gegroepeerd zijn
+function txHTML(tx, showDate) {
   var isTransfer = tx.type === 'transfer';
-  var c;
-
-  if (isIncome) {
-    c = { emoji: '💰', label: 'Inkomst', color: '#22C55E' };
-  } else if (isTransfer) {
-    c = { emoji: '⇄', label: tx.desc || 'Overschrijving', color: '#6366F1' };
-  } else {
-    c = catById(tx.cat);
-  }
-
-  var amtClass = isIncome ? ' income' : (isTransfer ? ' transfer-amt' : '');
-  var amtPrefix = isIncome ? '+' : (isTransfer ? '' : '');
+  var c   = txMeta(tx);
+  var sub = [isTransfer ? accountName(tx.fromAccountId) + ' → ' + accountName(tx.toAccountId) : c.label];
+  if (tx.auto)       sub.push('automatisch');
+  if (tx.splitId)    sub.push('opgedeeld');
+  if (showDate === true) sub.unshift(fmtShort(tx.date));
 
   var tagsHtml = (tx.tags && tx.tags.length)
-    ? '<div class="tx-tags">' + tx.tags.map(function (t) {
-        return '<span class="tx-tag">' + esc(t) + '</span>';
-      }).join('') + '</div>'
+    ? '<div class="tx-tags">' + tx.tags.map(function (t) { return '<span class="tx-tag">' + esc(t) + '</span>'; }).join('') + '</div>'
     : '';
 
   return '<div class="tx" data-id="' + tx.id + '" role="button" tabindex="0">' +
-    '<div class="tx-icon" style="background:' + c.color + '1a">' + esc(c.emoji) + '</div>' +
+    '<div class="tx-icon" style="background:' + c.color + '1a" aria-hidden="true">' + esc(c.emoji) + '</div>' +
     '<div class="tx-info">' +
       '<div class="tx-desc">' + esc(tx.desc || c.label) + '</div>' +
-      '<div class="tx-cat">' + esc(c.label) + '</div>' +
+      '<div class="tx-cat">' + esc(sub.join(' · ')) + '</div>' +
       tagsHtml +
     '</div>' +
-    '<div class="tx-amt' + amtClass + '">' + amtPrefix + eur(tx.amount) + '</div>' +
+    '<div class="tx-amt' + (isIncomeTx(tx) ? ' income' : isTransfer ? ' transfer-amt' : '') + '">' + (isIncomeTx(tx) ? '+' : '') + eur(tx.amount) + '</div>' +
   '</div>';
 }
 
@@ -62,70 +67,43 @@ function bindTxClicks(el, txs) {
   el.querySelectorAll('.tx').forEach(function (item) {
     var id = Number(item.dataset.id);
     item.addEventListener('click', function () { openDetail(id, txs); });
-    item.addEventListener('keydown', function (e) { if (e.key === 'Enter') openDetail(id, txs); });
+    item.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(id, txs); }
+    });
   });
 }
 
-async function renderGoalsSection(txs) {
-  var goalsEl = document.getElementById('h-goals');
-  if (!goalsEl) return;
+// ── Doelstellingen ───────────────────────────────────────────────────────────
+async function renderGoalsSection(allTxs) {
+  var goals = (await getAllRecords('goals')).filter(function (g) { return g.active; });
+  var el    = document.getElementById('h-goals');
+  if (!goals.length) { el.innerHTML = ''; return; }
 
-  var goals = await getAllRecords('goals');
-  var active = goals.filter(function (g) { return g.active; });
-
-  if (!active.length) {
-    goalsEl.innerHTML = '';
-    return;
-  }
-
-  var today    = todayISO();
-  var expenses = txs.filter(function (t) { return (t.type || 'expense') === 'expense'; });
-  var incomeAmt = txs.filter(function (t) { return t.type === 'income'; })
-                     .reduce(function (s, t) { return s + t.amount; }, 0);
-  var expTotal  = expenses.reduce(function (s, t) { return s + t.amount; }, 0);
-
-  var cards = await Promise.all(active.map(async function (goal) {
-    var spent = 0, target = goal.amount, label = goal.label;
-    var subInfo = null, isSavings = goal.type === 'savings';
-
-    if (goal.type === 'category') {
-      spent = expenses.filter(function (t) { return t.cat === goal.catId; })
-                      .reduce(function (s, t) { return s + t.amount; }, 0);
-    } else if (goal.type === 'total') {
-      spent = expTotal;
-    } else if (goal.type === 'savings') {
-      if (incomeAmt === 0) {
-        return '<div class="goal-card">' +
-          '<div class="goal-label">💰 ' + esc(label) + '</div>' +
-          '<div style="color:var(--muted);font-size:13px;margin-top:6px;">Voeg inkomsten toe om de spaardoelstelling te berekenen.</div>' +
-        '</div>';
-      }
-      spent = incomeAmt - expTotal;
-    } else if (goal.type === 'period' && goal.dateFrom && goal.dateTo) {
-      var rangeEnd = today > goal.dateTo ? goal.dateTo : today;
-      var rangeTxs = await getTxsByDateRange(goal.dateFrom, rangeEnd);
-      spent = rangeTxs.filter(function (t) { return (t.type || 'expense') === 'expense'; })
-                      .reduce(function (s, t) { return s + t.amount; }, 0);
-      subInfo = goal.dateFrom + ' t/m ' + goal.dateTo;
+  var today = todayISO(), ym = ymKey(curY, curM);
+  el.innerHTML = '<p class="section-label">Doelstellingen</p>' + goals.map(function (g) {
+    var value = goalValue(g, allTxs, _accounts, ym, today);
+    if (value === null) {
+      return '<div class="goal-card"><div class="goal-label">' + esc(g.label) + '</div>' +
+        '<div class="hint">Voeg inkomsten toe om te zien hoeveel je deze maand spaart.</div></div>';
     }
-
-    var p        = goalProgress(goal, spent);
-    var pctColor = p.cls === 'ok' ? '#22C55E' : (p.cls === 'warn' ? '#F59E0B' : 'var(--danger)');
+    var p = goalProgress(g, value), info = [];
+    if (g.type === 'period') info.push(fmtShort(g.dateFrom) + ' t/m ' + fmtShort(g.dateTo));
+    if (g.type === 'target') info.push('Saldo van ' + accountName(g.accountId));
+    if (g.type === 'target' && g.dateTo) info.push('tegen ' + fmtShort(g.dateTo));
+    var left = isSavingGoal(g)
+      ? (p.left > 0 ? 'Nog ' + eur(p.left) + ' te gaan' : 'Bereikt ✓')
+      : (p.left >= 0 ? 'Nog ' + eur(p.left) + ' over' : eur(-p.left) + ' te veel uitgegeven');
 
     return '<div class="goal-card">' +
-      '<div class="goal-header">' +
-        '<div>' +
-          '<div class="goal-label">' + esc(label) + '</div>' +
-          (subInfo ? '<div style="font-size:12px;color:var(--muted);margin-top:2px;">' + esc(subInfo) + '</div>' : '') +
-          '<div class="goal-amounts">' + (isSavings ? 'Gespaard: ' : '') + eur(Math.max(spent, 0)) + ' / ' + eur(target) + '</div>' +
-        '</div>' +
-        '<span style="font-weight:700;font-size:14px;color:' + pctColor + '">' + p.pct + '%</span>' +
-      '</div>' +
+      '<div class="goal-header"><div>' +
+        '<div class="goal-label">' + esc(g.label) + '</div>' +
+        (info.length ? '<div class="goal-info">' + esc(info.join(' · ')) + '</div>' : '') +
+        '<div class="goal-amounts">' + (isSavingGoal(g) ? 'Gespaard: ' : '') + eur(value) + ' / ' + eur(g.amount) + '</div>' +
+      '</div><span class="goal-pct ' + p.cls + '">' + p.pct + '%</span></div>' +
       '<div class="goal-track"><div class="goal-fill ' + p.cls + '" style="width:' + p.width.toFixed(1) + '%"></div></div>' +
+      '<div class="goal-left">' + left + '</div>' +
     '</div>';
-  }));
-
-  goalsEl.innerHTML = '<p class="section-label">Doelstellingen</p>' + cards.join('');
+  }).join('');
 }
 
 // ── Dagelijks bijhouden ─────────────────────────────────────────────────────
@@ -207,163 +185,185 @@ async function renderHome() {
   renderDays(allTxs);
   document.getElementById('h-mlabel').textContent = MNL[curM] + ' ' + curY;
 
-  var txs      = await getTxsByYM(curY, curM);
-  var expenses = txs.filter(function (t) { return (t.type || 'expense') === 'expense'; });
-  var income   = txs.filter(function (t) { return t.type === 'income'; });
-  var totalExp = expenses.reduce(function (s, t) { return s + t.amount; }, 0);
-  var totalInc = income.reduce(function (s, t) { return s + t.amount; }, 0);
+  var ym   = ymKey(curY, curM);
+  var txs  = allTxs.filter(function (t) { return t.ym === ym; });
+  var tot  = totalsOf(txs);
+  var segs = totalsByCat(txs.filter(isExpenseTx));
 
-  var segs = totalsByCat(expenses);
+  document.getElementById('h-donut').innerHTML =
+    (tot.income > 0
+      ? '<div class="net-row">' +
+          '<div><span>Inkomsten</span><strong>' + eur(tot.income) + '</strong></div>' +
+          '<div><span>Netto</span><strong class="' + (tot.net >= 0 ? 'pos' : 'neg') + '">' + signed(tot.net) + '</strong></div>' +
+        '</div>'
+      : '') +
+    donutSVG(segs, tot.expense) +
+    (segs.length
+      ? '<div class="cat-legend">' + segs.map(function (s) {
+          return '<div class="leg-item"><div class="leg-dot" style="background:' + s.color + '"></div>' +
+            '<span class="leg-name">' + esc(s.label) + '</span><span class="leg-amt">' + eur(s.amount) + '</span></div>';
+        }).join('') + '</div>'
+      : '');
 
-  var donutContent = '';
-  if (totalInc > 0) {
-    var net = totalInc - totalExp;
-    var netCol = net >= 0 ? '#22C55E' : 'var(--danger)';
-    donutContent += '<div style="display:flex;justify-content:space-around;width:100%;padding:0 4px 4px;margin-bottom:4px;">' +
-      '<div style="text-align:center;">' +
-        '<div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">Inkomsten</div>' +
-        '<div style="font-family:Space Grotesk,sans-serif;font-weight:700;font-size:15px;color:#22C55E;">' + eur(totalInc) + '</div>' +
-      '</div>' +
-      '<div style="text-align:center;">' +
-        '<div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">Netto</div>' +
-        '<div style="font-family:Space Grotesk,sans-serif;font-weight:700;font-size:15px;color:' + netCol + ';">' + (net >= 0 ? '+' : '') + eur(net) + '</div>' +
-      '</div>' +
-    '</div>';
-  }
+  await renderGoalsSection(allTxs);
 
-  donutContent += donutSVG(segs, totalExp);
-
-  if (segs.length) {
-    var legendHTML = segs.map(function (s) {
-      return '<div class="leg-item">' +
-        '<div class="leg-dot" style="background:' + s.color + '"></div>' +
-        '<span class="leg-name">' + esc(s.label) + '</span>' +
-        '<span class="leg-amt">' + eur(s.amount) + '</span>' +
-      '</div>';
-    }).join('');
-    donutContent += '<div class="cat-legend">' + legendHTML + '</div>';
-  }
-  document.getElementById('h-donut').innerHTML = donutContent;
-
-  // Goals section
-  await renderGoalsSection(txs);
-
-  // Recent transactions (all types shown)
   var recentEl = document.getElementById('h-recent');
-  var sorted = txs.slice().sort(function (a, b) {
-    return b.date.localeCompare(a.date) || b.id - a.id;
-  }).slice(0, 5);
-
-  if (!sorted.length) {
-    recentEl.innerHTML = '<div class="empty"><div class="empty-icon">💰</div>' +
+  var recent   = filterTxs(txs, {}, txLabel).slice(0, 5);
+  recentEl.innerHTML = recent.length
+    ? '<div class="card">' + recent.map(txHTML).join('') + '</div>'
+    : '<div class="empty"><div class="empty-icon" aria-hidden="true">💰</div>' +
       '<h3>Nog geen transacties</h3><p>Tik op + om je eerste transactie te registreren.</p></div>';
-  } else {
-    recentEl.innerHTML = '<div class="card">' + sorted.map(txHTML).join('') + '</div>';
-    bindTxClicks(recentEl, txs);
-  }
+  bindTxClicks(recentEl, txs);
 }
 
-function _renderTxList(txs, query) {
-  var listEl = document.getElementById('t-list');
-  var filtered = txs;
+// ── Transacties ──────────────────────────────────────────────────────────────
+var LIST_STEP = 100;               // zoveel tegelijk tonen: ook na jaren blijft de lijst vlot
+var _listMax  = LIST_STEP;
+var txFilter  = { scope: 'month', q: '', type: '', accountId: 0, from: '', to: '', min: 0, max: 0, sort: 'date-desc' };
 
-  if (query && query.trim()) {
-    var q = query.trim().toLowerCase();
-    filtered = txs.filter(function (t) {
-      var descMatch = (t.desc || '').toLowerCase().indexOf(q) !== -1;
-      var catLabel  = catById(t.cat || 'overig').label.toLowerCase();
-      var tagMatch  = (t.tags || []).some(function (tag) { return tag.toLowerCase().indexOf(q) !== -1; });
-      return descMatch || catLabel.indexOf(q) !== -1 || tagMatch;
-    });
-  }
-
-  if (!filtered.length) {
-    listEl.innerHTML = '<div class="empty"><div class="empty-icon">🧾</div>' +
-      '<h3>' + (query && query.trim() ? 'Geen resultaten' : 'Geen transacties') + '</h3>' +
-      '<p>' + (query && query.trim() ? 'Probeer een andere zoekterm.' : 'Tik op + om een transactie toe te voegen.') + '</p></div>';
-    return;
-  }
-
-  var groups = {};
-  filtered.forEach(function (t) {
-    if (!groups[t.date]) groups[t.date] = [];
-    groups[t.date].push(t);
-  });
-
-  var days = Object.keys(groups).sort(function (a, b) { return b.localeCompare(a); });
-
-  listEl.innerHTML = days.map(function (date) {
-    var items    = groups[date].sort(function (a, b) { return b.id - a.id; });
-    var dayTotal = items
-      .filter(function (t) { return (t.type || 'expense') === 'expense'; })
-      .reduce(function (s, t) { return s + t.amount; }, 0);
-    return '<div class="day-group">' +
-      '<div class="day-header"><span>' + fmtDay(date) + '</span>' +
-      '<span class="day-total">' + (dayTotal > 0 ? eur(dayTotal) : '') + '</span></div>' +
-      '<div class="card">' + items.map(txHTML).join('') + '</div>' +
-    '</div>';
-  }).join('');
-
-  bindTxClicks(listEl, filtered);
+function isFiltering() {
+  var f = txFilter;
+  return !!(f.scope !== 'month' || f.q.trim() || f.type || f.accountId || f.min || f.max || f.sort !== 'date-desc');
 }
 
 async function renderTransacties() {
-  document.getElementById('t-mlabel').textContent = MNL[curM] + ' ' + curY;
+  var f   = txFilter;
+  var all = await getAllTxs();
+  var crit = { q: f.q, type: f.type, min: f.min, max: f.max, sort: f.sort };
+  if (f.scope === 'range') { crit.from = f.from; crit.to = f.to; }
+  if (f.scope === 'month') { var ym = ymKey(curY, curM); all = all.filter(function (t) { return t.ym === ym; }); }
+  var found = filterTxs(all, crit, txLabel, accountById(f.accountId));
 
-  var txs;
-  var usingFilter = curDateFrom && curDateTo;
+  document.getElementById('t-mlabel').textContent = f.scope === 'month' ? MNL[curM] + ' ' + curY : (f.scope === 'all' ? 'Alle maanden' : 'Eigen periode');
+  document.getElementById('t-prev').disabled = document.getElementById('t-next').disabled = f.scope !== 'month';
+  document.getElementById('t-filter-toggle').classList.toggle('active', isFiltering());
 
-  if (usingFilter) {
-    txs = await getTxsByDateRange(curDateFrom, curDateTo);
-    document.getElementById('t-mlabel').textContent = curDateFrom + ' t/m ' + curDateTo;
-  } else {
-    txs = await getTxsByYM(curY, curM);
+  var tot = totalsOf(found);
+  document.getElementById('t-summary').textContent = found.length
+    ? found.length + (found.length === 1 ? ' transactie' : ' transacties') + ' · uit ' + eur(tot.expense) + ' · in ' + eur(tot.income)
+    : '';
+
+  var listEl = document.getElementById('t-list');
+  if (!found.length) {
+    listEl.innerHTML = '<div class="empty"><div class="empty-icon" aria-hidden="true">🧾</div>' +
+      '<h3>' + (isFiltering() ? 'Geen resultaten' : 'Geen transacties') + '</h3>' +
+      '<p>' + (isFiltering() ? 'Pas je zoekterm of filters aan.' : 'Tik op + om een transactie toe te voegen.') + '</p></div>';
+    return;
   }
 
-  var searchEl = document.getElementById('t-search');
-  _renderTxList(txs, searchEl ? searchEl.value : '');
+  var shown = found.slice(0, _listMax);
+  if (/^amount/.test(f.sort)) {
+    listEl.innerHTML = '<div class="card">' + shown.map(function (t) { return txHTML(t, true); }).join('') + '</div>';
+  } else {
+    var groups = [];
+    shown.forEach(function (t) {
+      var last = groups[groups.length - 1];
+      if (last && last.date === t.date) last.items.push(t); else groups.push({ date: t.date, items: [t] });
+    });
+    // Dagtotaal over alle gevonden transacties, ook die nog niet getoond zijn
+    var perDay = {};
+    found.filter(isExpenseTx).forEach(function (t) { (perDay[t.date] = perDay[t.date] || []).push(t); });
+    listEl.innerHTML = groups.map(function (g) {
+      return '<div class="day-group"><div class="day-header"><span>' + fmtDay(g.date) + '</span>' +
+        '<span class="day-total">' + (perDay[g.date] ? eur(sumAmounts(perDay[g.date])) : '') + '</span></div>' +
+        '<div class="card">' + g.items.map(txHTML).join('') + '</div></div>';
+    }).join('');
+  }
+  bindTxClicks(listEl, found);
 
-  if (searchEl) {
-    searchEl.oninput = function () { _renderTxList(txs, this.value); };
+  if (found.length > shown.length) {
+    listEl.insertAdjacentHTML('beforeend', '<button class="btn-ghost" id="t-more" type="button">Toon meer (nog ' + (found.length - shown.length) + ')</button>');
+    document.getElementById('t-more').addEventListener('click', function () { _listMax += LIST_STEP; renderTransacties(); });
   }
 }
 
-async function renderStats() {
-  var all      = await getAllTxs();
-  var allExp   = all.filter(function (t) { return (t.type || 'expense') === 'expense'; });
+// ── Maandrapport ─────────────────────────────────────────────────────────────
+function signed(n) { return (n > 0 ? '+' : '') + eur(n); }
 
-  // Last 6 months (expenses only)
-  var months = [];
-  for (var i = 5; i >= 0; i--) {
-    var d   = new Date(curY, curM - i, 1);
-    var ym  = ymKey(d.getFullYear(), d.getMonth());
-    var tot = allExp.filter(function (t) { return t.ym === ym; })
-                    .reduce(function (s, t) { return s + t.amount; }, 0);
-    months.push({ label: MNL[d.getMonth()].slice(0, 3), tot: tot });
+function changeText(c) {
+  if (!c.diff) return 'evenveel';
+  return signed(c.diff) + (c.pct === null ? '' : ' (' + (c.pct > 0 ? '+' : '') + c.pct + '%)');
+}
+
+function _tile(label, value, sub, cls) {
+  return '<div class="tile"><span class="tile-lbl">' + label + '</span><strong' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '</strong>' +
+    '<span class="tile-sub">' + sub + '</span></div>';
+}
+
+async function renderStats() {
+  var all   = await getAllTxs();
+  var ym    = ymKey(curY, curM);
+  var r     = monthReport(all, ym, todayISO(), function (id) { return catById(id).id; });
+  var prevName = MNL[Number(r.prevYM.slice(5)) - 1].toLowerCase();
+  document.getElementById('s-mlabel').textContent = MNL[curM] + ' ' + curY;
+  var el = document.getElementById('s-body');
+
+  if (!r.count && !r.hasPrev) {
+    el.innerHTML = '<div class="empty"><div class="empty-icon" aria-hidden="true">📊</div><h3>Nog niets te tonen</h3>' +
+      '<p>Dit rapport vult zich zodra je transacties ingeeft voor deze maand.</p></div>' + _seriesHTML(all, ym);
+    return;
   }
 
-  var maxM = Math.max.apply(null, months.map(function (m) { return m.tot; }).concat([0.01]));
-  document.getElementById('s-monthly').innerHTML = months.map(function (m) {
-    return '<div class="bar-row">' +
-      '<div class="bar-label">' + m.label + '</div>' +
-      '<div class="bar-track"><div class="bar-fill" style="width:' + (m.tot / maxM * 100).toFixed(1) + '%;background:var(--accent)"></div></div>' +
-      '<div class="bar-val">' + eur(m.tot) + '</div>' +
-    '</div>';
-  }).join('');
+  function vs(c) { return r.hasPrev ? changeText(c) + ' t.o.v. ' + prevName : 'geen gegevens in ' + prevName; }
+  var top = r.cats[0] && r.cats[0].cur > 0 ? r.cats[0] : null;
+  var insights = [];
+  if (top) insights.push('Het meeste geld ging naar <strong>' + esc(catById(top.id).label) + '</strong>: ' + eur(top.cur) + ' (' + Math.round(top.cur / r.expense.cur * 100) + '% van je uitgaven).');
+  if (r.riser)  insights.push('Sterkst gestegen: <strong>' + esc(catById(r.riser.id).label) + '</strong>, ' + changeText(r.riser) + '.');
+  if (r.faller) insights.push('Sterkst gedaald: <strong>' + esc(catById(r.faller.id).label) + '</strong>, ' + changeText(r.faller) + '.');
+  if (r.top[0] && r.top[0].amount >= r.expense.cur * 0.25 && r.expense.cur > 0) {
+    insights.push('Eén uitgave springt eruit: <strong>' + esc(r.top[0].desc || txLabel(r.top[0])) + '</strong> van ' + eur(r.top[0].amount) + '.');
+  }
+  if (r.corrections) insights.push('Hierin zit ' + eur(r.corrections) + ' aan geboekte saldoverschillen.');
 
-  // Current month by category (expenses only)
-  document.getElementById('s-cats-label').textContent = 'Per categorie in ' + MNL[curM].toLowerCase() + ' ' + curY;
-  var curYM   = ymKey(curY, curM);
-  var catList = totalsByCat(allExp.filter(function (t) { return t.ym === curYM; }));
+  var maxCat = Math.max.apply(null, r.cats.map(function (c) { return Math.max(c.cur, c.prev); }).concat([0.01]));
 
-  var maxC = Math.max.apply(null, catList.map(function (c) { return c.amount; }).concat([0.01]));
-  document.getElementById('s-cats').innerHTML = catList.length
-    ? catList.map(function (c) {
-        return '<div class="bar-row">' +
-          '<div class="bar-label"><span>' + esc(c.emoji) + '</span>' + esc(c.label) + '</div>' +
-          '<div class="bar-track"><div class="bar-fill" style="width:' + (c.amount / maxC * 100).toFixed(1) + '%;background:' + c.color + '"></div></div>' +
-          '<div class="bar-val">' + eur(c.amount) + '</div>' +
-        '</div>';
-      }).join('')
-    : '<div style="padding:16px;text-align:center;color:var(--muted);font-size:14px;">Geen data voor deze maand</div>';
+  el.innerHTML =
+    (r.running ? '<p class="hint report-note">Deze maand loopt nog. De vergelijking met ' + prevName + ' is voorlopig.</p>' : '') +
+    '<div class="tiles">' +
+      _tile('Uitgaven', eur(r.expense.cur), vs(r.expense)) +
+      _tile('Inkomsten', eur(r.income.cur), vs(r.income)) +
+      _tile('Netto', signed(r.net.cur), vs(r.net), r.net.cur >= 0 ? 'pos' : 'neg') +
+      _tile('Gemiddeld per dag', eur(r.perDay), 'over ' + r.days + (r.days === 1 ? ' dag' : ' dagen')) +
+      _tile('Duurste dag', r.topDay ? eur(r.topDay.total) : '—', r.topDay ? fmtShort(r.topDay.date) : 'geen uitgaven') +
+      _tile('Transacties', String(r.count), 'deze maand') +
+    '</div>' +
+    (insights.length ? '<div class="card insights"><ul>' + insights.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul></div>' : '') +
+
+    (r.cats.length
+      ? '<p class="section-label">Per categorie</p><div class="card"><div class="cmp-list" id="s-cats">' +
+          (r.hasPrev ? '<div class="legend"><span><i class="k-cur"></i>' + MNL[curM] + '</span><span><i class="k-prev"></i>' + MNL[Number(r.prevYM.slice(5)) - 1] + '</span></div>' : '') +
+          r.cats.map(function (c) {
+            var m = catById(c.id);
+            return '<div class="cmp" data-cat="' + esc(c.id) + '"><div class="cmp-head"><span>' + esc(m.emoji) + ' ' + esc(m.label) + '</span><strong>' + eur(c.cur) + '</strong></div>' +
+              '<div class="cmp-bar cur" style="width:' + (c.cur / maxCat * 100).toFixed(1) + '%"></div>' +
+              (r.hasPrev ? '<div class="cmp-bar prev" style="width:' + (c.prev / maxCat * 100).toFixed(1) + '%"></div>' +
+                '<div class="cmp-sub">' + prevName + ': ' + eur(c.prev) + ' · ' + changeText(c) + '</div>' : '') +
+            '</div>';
+          }).join('') + '</div></div>'
+      : '') +
+
+    (r.top.length ? '<p class="section-label">Grootste uitgaven</p><div class="card" id="s-top">' + r.top.map(function (t) { return txHTML(t, true); }).join('') + '</div>' : '') +
+    (r.recurring.length
+      ? '<p class="section-label">Vaste betalingen</p><p class="hint">Samen ' + eur(r.recurringTotal.cur) + (r.hasPrev ? ', ' + changeText(r.recurringTotal) + ' t.o.v. ' + prevName : '') + '.</p>' +
+        '<div class="card" id="s-rec">' + r.recurring.map(function (t) { return txHTML(t, true); }).join('') + '</div>'
+      : '') +
+    _seriesHTML(all, ym);
+
+  ['s-top', 's-rec'].forEach(function (id) {
+    var box = document.getElementById(id);
+    if (box) bindTxClicks(box, all);
+  });
+}
+
+function _seriesHTML(all, ym) {
+  var series = monthSeries(all, ym, 6);
+  var max    = Math.max.apply(null, series.map(function (m) { return Math.max(m.income, m.expense); }).concat([0.01]));
+  return '<p class="section-label">Laatste 6 maanden</p><div class="card"><div class="cmp-list" id="s-monthly">' +
+    '<div class="legend"><span><i class="k-exp"></i>Uitgaven</span><span><i class="k-inc"></i>Inkomsten</span></div>' +
+    series.map(function (m) {
+      return '<div class="cmp" data-ym="' + m.ym + '"><div class="cmp-head"><span>' + MNL[Number(m.ym.slice(5)) - 1] + ' ' + m.ym.slice(0, 4) + '</span></div>' +
+        '<div class="ser"><div class="cmp-bar exp" style="width:' + (m.expense / max * 100).toFixed(1) + '%"></div><span>' + eur(m.expense) + '</span></div>' +
+        '<div class="ser"><div class="cmp-bar inc" style="width:' + (m.income / max * 100).toFixed(1) + '%"></div><span>' + eur(m.income) + '</span></div></div>';
+    }).join('') +
+    '<p class="hint" id="s-avg">Gemiddeld ' + eur(averageExpense(series)) + ' uitgaven per maand, zonder lege maanden.</p></div></div>';
 }

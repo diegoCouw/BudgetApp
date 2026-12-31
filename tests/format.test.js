@@ -120,8 +120,8 @@ test('esc converteert getal naar string', () => {
   expect(esc(42)).toBe('42');
 });
 
-test('esc laat enkele aanhalingstekens ongemoeid', () => {
-  expect(esc("it's")).toBe("it's");
+test('esc escapet enkele aanhalingstekens', () => {
+  expect(esc("it's")).toBe('it&#39;s');
 });
 
 test('esc verwerkt lege string', () => {
@@ -241,4 +241,17 @@ test('gearchiveerde categorie is niet meer kiesbaar maar blijft in de cijfers', 
   expect(getActiveCatList().some(c => c.id === 'u_1')).toBe(false);
   expect(totalsByCat([{ cat: 'u_1', amount: 5 }])[0].label).toBe('Oud');
   setUserCats([]);
+});
+
+test('eur zet het minteken vooraan', () => {
+  expect(eur(-15.5)).toMatch(/^-€.15[.,]50$/);
+});
+
+test('fmtShort toont dag, maand en jaar', () => {
+  const { fmtShort } = require('../pwa/js/format.js');
+  expect(fmtShort('2026-12-05')).toMatch(/5.*2026/);
+});
+
+test('totalsByCat telt in centen: 0,1 + 0,2 is exact 0,3', () => {
+  expect(totalsByCat([{ cat: 'wonen', amount: 0.1 }, { cat: 'wonen', amount: 0.2 }])[0].amount).toBe(0.3);
 });

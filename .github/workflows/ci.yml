@@ -6,174 +6,174 @@ on:
   pull_request:
     branches: [main]
 
+# Standaard enkel lezen. Alleen de publicatie krijgt schrijfrechten.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: '22'
+
 jobs:
-  # ── Tests (parallel, fail-fast: bij faling worden andere jobs geannuleerd) ──
-  test:
-    name: ${{ matrix.name }}
+  # ── Code en repository ────────────────────────────────────────────────────
+  quality:
+    name: Lint, syntax en veiligheid
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: PWA tests
-            type: pwa
-          - name: Backend unit tests
-            type: backend-unit
-          - name: Backend integration tests
-            type: backend-integration
-          - name: Backend coverage check
-            type: backend-coverage
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE_VERSION }}', cache: npm }
+      - run: npm ci
+      - name: JavaScript-syntax
+        run: for f in pwa/js/*.js pwa/sw.js scripts/*.js; do node --check "$f"; done
+      - name: Lint
+        run: npm run lint
+      - name: Geen geheimen, externe servers of backend; versie en manifest kloppen
+        run: npm run check
+      - name: Kwetsbaarheden in wat de gebruiker krijgt
+        run: npm audit --omit=dev --audit-level=low
 
-      - if: matrix.type == 'pwa'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
+  # ── Rekenregels, invarianten, back-up, export en database ─────────────────
+  unit:
+    name: Unit, invarianten en integratie
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE_VERSION }}', cache: npm }
+      - run: npm ci
+      - name: Tests met dekking (faalt onder de grens)
+        run: npm run coverage -- --coverageReporters=text --coverageReporters=text-summary --coverageReporters=lcov | tee dekking.txt; exit ${PIPESTATUS[0]}
+        shell: bash
+        env: { TZ: Europe/Brussels }
+      - name: Zelfde tests in andere tijdzones
+        run: for z in Pacific/Auckland America/Los_Angeles UTC; do echo "== $z"; TZ=$z npm test; done
+      - name: Dekking in de samenvatting
+        if: always()
+        run: |
+          { echo '### Testdekking'; echo '```'; grep -E '^(Statements|Branches|Functions|Lines|Tests:|.*\.js)' dekking.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: testdekking, path: coverage/, if-no-files-found: ignore, retention-days: 14 }
 
-      - if: matrix.type != 'pwa'
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      - if: matrix.type == 'pwa'
-        name: Dependencies installeren
-        run: npm ci
-
-      - if: matrix.type == 'pwa'
-        name: PWA tests draaien
-        run: npm test
-
-      - if: matrix.type == 'backend-unit'
-        name: Unit tests draaien
-        run: dotnet test app/backend.Tests/Prospero.Api.Tests.csproj -v minimal --filter "FullyQualifiedName~.Unit." --collect:"XPlat Code Coverage" --results-directory coverage/
-
-      - if: matrix.type == 'backend-integration'
-        name: Integration tests draaien
-        run: dotnet test app/backend.Tests/Prospero.Api.Tests.csproj -v minimal --filter "FullyQualifiedName~.Integration." --collect:"XPlat Code Coverage" --results-directory coverage/
-
-      - if: matrix.type == 'backend-coverage'
-        name: Coverage check (threshold 75% line)
-        run: dotnet test app/backend.Tests/Prospero.Api.Tests.csproj -v minimal /p:CollectCoverage=true
-
-      - if: matrix.type != 'pwa' && matrix.type != 'backend-coverage'
-        name: Upload coverage
-        uses: actions/upload-artifact@v4
-        with:
-          name: coverage-${{ matrix.type }}
-          path: coverage/
-          if-no-files-found: ignore
-
-  # ── Updatesysteem testen in echte browsers (Chromium en WebKit = Safari) ───
+  # ── De app in echte browsers: scenario's, offline, back-up en updates ─────
   e2e:
     name: Playwright (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # de updatetest start vanaf de echte versie 2.0.0
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE_VERSION }}', cache: npm }
       - run: npm ci
       - name: Browser installeren
         run: npx playwright install --with-deps ${{ matrix.browser }}
-      - name: Playwright-tests draaien
+      - name: Playwright-tests
         run: npx playwright test --project=${{ matrix.browser }}
       - name: Rapport bewaren bij fouten
         if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-${{ matrix.browser }}
-          path: playwright-report/
-          if-no-files-found: ignore
+        uses: actions/upload-artifact@v7
+        with: { name: 'playwright-${{ matrix.browser }}', path: playwright-report/, if-no-files-found: ignore, retention-days: 14 }
 
-  # ── Build: versie + commit, version.json, precache.json. Faalt zonder changelog ─
+  # ── Build: precies deze bestanden worden later gepubliceerd ───────────────
   build:
     name: Build
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - run: npm run build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site
-          path: dist/
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - id: build
+        run: |
+          npm run build
+          echo "version=$(node -p "require('./dist/version.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with: { name: site, path: dist/, if-no-files-found: error, retention-days: 14 }
 
-  # ── Aggregator: vereist door branch protection rule ───────────────────────
+  # ── Verplichte controle op main (branch protection) ───────────────────────
   tests:
     name: Tests
-    needs: [test, e2e, build]
+    needs: [quality, unit, e2e, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: always()
     steps:
-      - name: Controleer of alle tests geslaagd zijn
+      - name: Alles moet geslaagd zijn
+        env:
+          RESULTS: |
+            Lint, syntax en veiligheid: ${{ needs.quality.result }}
+            Unit, invarianten en integratie: ${{ needs.unit.result }}
+            Playwright: ${{ needs.e2e.result }}
+            Build: ${{ needs.build.result }}
         run: |
-          echo "tests: ${{ needs.test.result }}, playwright: ${{ needs.e2e.result }}, build: ${{ needs.build.result }}"
-          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.e2e.result }}" != "success" ] || [ "${{ needs.build.result }}" != "success" ]; then
-            echo "Een of meer jobs zijn mislukt"
+          { echo '### Resultaat'; echo "$RESULTS" | sed '/^$/d; s/^/- /'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          if echo "$RESULTS" | sed '/^$/d' | grep -v ': success$'; then
+            echo "::error::Niet gepubliceerd: bovenstaande controle is niet geslaagd."
             exit 1
           fi
 
-  # ── Deploy productie (main → GitHub Pages) ─────────────────────────────────
+  # ── Publicatie, enkel vanaf main en enkel als alles slaagde ───────────────
   deploy-production:
     name: Deploy productie
-    needs: tests
+    needs: [tests, build]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
       group: deploy-production
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: site
-          path: dist
+      - uses: actions/checkout@v7
+        with: { ref: gh-pages, path: pages }
+      - uses: actions/download-artifact@v8
+        with: { name: site, path: dist }
+      - name: Volledige site vervangen
+        working-directory: pages
+        run: |
+          rsync -a --delete --exclude .git ../dist/ ./
+          touch .nojekyll
+          git add -A
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --cached --quiet || git commit -qm "deploy: ${{ needs.build.outputs.version }}"
+          git push origin HEAD:gh-pages
 
-      # Vervangt de volledige site: oude bestanden en het archief /v1/ verdwijnen
-      - name: Deploy naar productie
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: dist
-          keep_files: false
+  # ── Staat de nieuwe versie echt en volledig online? ───────────────────────
+  verify:
+    name: Controle van de live site
+    needs: [deploy-production, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: node scripts/verify-live.js https://diegocouw.github.io/BudgetApp/ "${{ needs.build.outputs.version }}"
 
-  # ── Verwijder gemergte branches ───────────────────────────────────────────
+  # ── Gemergte branches opruimen ────────────────────────────────────────────
   cleanup-branches:
     name: Verwijder gemergte branches
-    needs: deploy-production
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Verwijder branches die in main zitten
-        run: |
-          git fetch --prune origin
-          MERGED=$(git branch -r --merged origin/main \
-            | grep -v 'origin/main' \
-            | grep -v 'origin/gh-pages' \
-            | sed 's|origin/||' \
-            | tr -d ' ')
-          if [ -z "$MERGED" ]; then
-            echo "Geen branches te verwijderen"
-            exit 0
-          fi
-          echo "Gemergte branches:"
-          echo "$MERGED"
-          for branch in $MERGED; do
-            echo "Verwijder: $branch"
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - run: |
+          git branch -r --merged origin/main --format='%(refname:lstrip=3)' | grep -vxE 'main|gh-pages|HEAD' | while read -r branch; do
             git push origin --delete "$branch" || echo "Kon $branch niet verwijderen (al weg)"
           done

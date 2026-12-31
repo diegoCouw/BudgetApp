@@ -7,7 +7,7 @@ const playwright = require('@playwright/test');
 const { build } = require('../scripts/build.js');
 
 const SRC = path.join(__dirname, '..', 'pwa');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const LOG = {
   '2.0.0': '## [2.0.0] - 2026-12-31\n- Eerste versie\n',
   '2.1.0': '## [2.1.0] - 2027-01-10\n- Blauwe knoppen\n- Snellere lijst\n',
@@ -42,9 +42,9 @@ class Site {
   }
   stop() { this.server.closeAllConnections(); return new Promise(r => this.server.close(r)); }
 
-  publish(version, commit, { changedSW = false } = {}) {
+  publish(version, commit, { changedSW = false, src = SRC } = {}) {
     const upTo = Object.keys(LOG).filter(v => v <= version).reverse().map(v => LOG[v]).join('\n');
-    build({ src: SRC, out: path.join(this.dir, 'dist'), version, commit, changelog: upTo });
+    build({ src, out: path.join(this.dir, 'dist'), version, commit, changelog: upTo });
     if (changedSW) fs.appendFileSync(path.join(this.dir, 'dist', 'sw.js'), `\n// gewijzigd ${commit}\n`);
   }
 }
@@ -52,13 +52,19 @@ class Site {
 // Een browser met een echt profiel: sluiten en heropenen is dus echt sluiten
 class Device {
   constructor(browserName) { this.type = playwright[browserName]; this.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'prospero-profiel-')); this.errors = []; }
-  async open(url) {
-    this.context = await this.type.launchPersistentContext(this.profile, { viewport: { width: 390, height: 844 }, locale: 'nl-BE' });
-    await this.context.route(/fonts\.g/, r => r.abort());
+  // today: 'JJJJ-MM-DD' laat de app denken dat het die dag is
+  async open(url, { today, ...options } = {}) {
+    this.context = await this.type.launchPersistentContext(this.profile, { viewport: { width: 390, height: 844 }, locale: 'nl-BE', timezoneId: 'Europe/Brussels', acceptDownloads: true, ...options });
     const page = this.context.pages()[0] || await this.context.newPage();
-    page.on('pageerror', e => this.errors.push(e.message));
+    // WebKit meldt het als fout wanneer een pagina herlaadt terwijl ze nog op updates controleert
+    page.on('pageerror', e => { if (!/version\.json\?t=\d+ due to access control checks/.test(e.message)) this.errors.push(e.message); });
+    // De app mag met geen enkele andere server praten
+    page.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(new URL(url).origin)) this.errors.push('externe verbinding: ' + r.url()); });
+    if (today) await page.clock.setFixedTime(new Date(today + 'T12:00:00+01:00'));
     await page.goto(url);
-    await page.waitForFunction(() => document.querySelectorAll('.day-btn').length === 7);
+    // Pas klaar als ook de controle op "wat is nieuw" gebeurd is, anders opent dat venster midden in de test
+    await page.waitForFunction(() => document.querySelectorAll('.day-btn').length === 7 && localStorage.getItem('prospero_seen_version') &&
+      (typeof _booted === 'undefined' || _booted)); // versies vóór 2.1.0 kennen _booted niet
     return page;
   }
   // De browser schrijft service worker en caches met wat vertraging naar schijf
