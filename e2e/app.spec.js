@@ -321,6 +321,8 @@ test('I — van de echte versie 2.0.0 naar deze versie, met behoud van alle gege
   expect(await p.evaluate(() => APP_VERSION)).toBe('2.0.0+7daa275');
   await p.click('#settings-btn'); await p.click('#show-upd-btn'); await p.click('#upd-now');
   await p.waitForFunction(() => typeof APP_VERSION !== 'undefined' && APP_VERSION === '2.1.0+bbbbbbb'); await p.waitForSelector('.day-btn');
+  // Versie 2.0.0 haalde nog lettertypes bij Google op. Vanaf hier mag dat niet meer.
+  device.errors = device.errors.filter(e => !/fonts\.(googleapis|gstatic)\.com/.test(e));
   await expect(balance(p)).toHaveText(eur(299.9));
   const txs = () => p.evaluate(async () => (await getAllTxs()).map(t => t.desc).sort());
   expect(await txs()).toEqual(['Huur', 'Snoep']);          // huur van december niet opnieuw
@@ -328,8 +330,6 @@ test('I — van de echte versie 2.0.0 naar deze versie, met behoud van alle gege
   expect(await txs()).toEqual(['Huur', 'Snoep']);
   await p.clock.setFixedTime(new Date('2027-01-01T12:00:00+01:00')); await p.reload(); await p.waitForSelector('.day-btn');
   expect(await txs()).toEqual(['Huur', 'Huur', 'Snoep']);  // januari wel
-  // Versie 2.0.0 haalde nog lettertypes bij Google op; deze versie niet meer
-  device.errors = device.errors.filter(e => !e.includes('fonts.googleapis'));
 });
 
 // ── Dagen, zoeken, veiligheid en randgevallen ────────────────────────────────
@@ -428,6 +428,14 @@ for (const [name, viewport] of [['kleine iPhone', { width: 320, height: 568 }], 
     await p.click('#link-recurring'); await p.click('#add-item-btn'); expect(await fits(), 'vaste betaling').toBe(true); await close(p);
   });
 }
+
+test('instellingen sluiten tijdens het maken van een back-up: het venster blijft dicht', async ({ site, device }) => {
+  const p = await device.open(site.url, { today: TODAY });
+  await p.evaluate(() => { const real = render; render = async () => { await new Promise(ok => setTimeout(ok, 700)); await real(); }; });
+  await p.click('#settings-btn');
+  await Promise.all([p.waitForEvent('download'), p.click('#export-btn')]);
+  await close(p); await p.waitForTimeout(1000); await closed(p);
+});
 
 test('de vraag over een maandoverschot onderbreekt nooit een invoer', async ({ site, device }) => {
   const p = await device.open(site.url, { today: TODAY });

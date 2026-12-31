@@ -56,7 +56,8 @@ class Device {
   async open(url, { today, ...options } = {}) {
     this.context = await this.type.launchPersistentContext(this.profile, { viewport: { width: 390, height: 844 }, locale: 'nl-BE', timezoneId: 'Europe/Brussels', acceptDownloads: true, ...options });
     const page = this.context.pages()[0] || await this.context.newPage();
-    page.on('pageerror', e => this.errors.push(e.message));
+    // WebKit meldt het als fout wanneer een pagina herlaadt terwijl ze nog op updates controleert
+    page.on('pageerror', e => { if (!/version\.json\?t=\d+ due to access control checks/.test(e.message)) this.errors.push(e.message); });
     // De app mag met geen enkele andere server praten
     page.on('request', r => { if (/^https?:/.test(r.url()) && !r.url().startsWith(new URL(url).origin)) this.errors.push('externe verbinding: ' + r.url()); });
     if (today) await page.clock.setFixedTime(new Date(today + 'T12:00:00+01:00'));

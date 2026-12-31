@@ -83,7 +83,7 @@ Eén bron: `version` in `package.json`. De build maakt er `x.y.z+commit` van. Pa
 | `tests/logic.test.js`, `format.test.js`, `db.test.js` | Rekenregels, weergave, database |
 | `tests/invariants.test.js` | Willekeurige gegevens tegen vaste wetten (fast-check 3; versie 4 werkt niet met deze Jest) |
 | `tests/integration.test.js` | Logica en database samen: herstel, idempotentie, storing halverwege |
-| `tests/update.test.js` | Versies, changelog, build |
+| `tests/update.test.js`, `tests/sw.test.js` | Versies, changelog, build, haperende opslag |
 | `e2e/app.spec.js`, `e2e/update.spec.js` | Scenario's en updates in Chromium en WebKit |
 
 ## Bekende beperkingen

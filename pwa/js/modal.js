@@ -816,7 +816,10 @@ function openSettings() {
   });
 
   document.getElementById('export-btn').addEventListener('click', async function () {
-    if (await exportBackup()) { await render(); openSettings(); }
+    if (!await exportBackup()) return;
+    await render();
+    // Intussen kan het venster al gesloten zijn: dan niet opnieuw openen
+    if (this.isConnected && !_closeTimer && !document.getElementById('moverlay').hidden) openSettings();
   });
   document.getElementById('export-csv-btn').addEventListener('click', function () {
     exportCSV().catch(function () { toast('Exporteren is mislukt'); });
