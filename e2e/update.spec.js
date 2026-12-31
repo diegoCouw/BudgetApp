@@ -52,15 +52,19 @@ test('venster toont versies en wijzigingen; na "Later" en heropenen draait de ou
   await expect(page.locator('#upd-new')).toHaveText('2.2.0+bbbbbbb');
 });
 
-test('haalt zonder bevestiging geen enkel app-bestand van de nieuwe versie op', async ({ site, device }) => {
+test('zonder bevestiging blijft alles van de oude versie, ook al staat de nieuwe online', async ({ site, device, browserName }) => {
   await install(site, device);
   site.publish('2.1.0', 'bbbbbbb');
-  await device.quit();
-  site.requests.length = 0;
-  const page = await device.open(site.url);
-  await expect(page.locator('#upd-new')).toHaveText(V2);
-  expect(await version(page)).toBe(V1);
-  expect(site.requests.filter(r => !/^(version\.json|sw\.js)/.test(r))).toEqual([]);
+  for (let i = 0; i < 3; i++) {
+    await device.quit();
+    site.requests.length = 0;
+    const page = await device.open(site.url);
+    await page.waitForFunction(() => _update);
+    expect(await version(page)).toBe(V1);
+    // WebKit vraagt bij een koude start index.html ook zelf op, maar gebruikt het antwoord niet (zie version())
+    const allowed = browserName === 'webkit' ? /^(version\.json|sw\.js|index\.html)/ : /^(version\.json|sw\.js)/;
+    expect(site.requests.filter(r => !allowed.test(r))).toEqual([]);
+  }
 });
 
 test('heeft de browser de cache opgeruimd, dan herstelt de app zich', async ({ site, device }) => {
