@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0+89e4361",
+  "version": "2.1.1+207a40c",
   "files": [
     {
       "url": "css/app.css",
@@ -39,11 +39,11 @@
     },
     {
       "url": "index.html",
-      "hash": "7922a77931376fc39b2addd3f108ace5d70b1247865d95130f9d0177f659897c"
+      "hash": "b7b5d46d62c1e2fc2eb40d4c064ea0e146033702ed3faab736aca148ca2fac58"
     },
     {
       "url": "js/app.js",
-      "hash": "87e9c830c291be3741c0ea065ca2efa672e26e975b1bffb0e332427d7810f8b4"
+      "hash": "577557d0118db3da4cd5a047aed172fb82723c356cc4dce3dd6e5be807848dec"
     },
     {
       "url": "js/db.js",
@@ -59,7 +59,7 @@
     },
     {
       "url": "js/modal.js",
-      "hash": "3cd024bc46c7a0f6268661f28a3974362f2a211ee4850f64a3a59d72ab00dbf5"
+      "hash": "24db4ee2a86236e4dcda0d1e86b519dfcd3d94a4baab6ee0cc043527f6d0f92e"
     },
     {
       "url": "js/render.js",
@@ -71,7 +71,7 @@
     },
     {
       "url": "js/version.js",
-      "hash": "42b7e5cc319499662830c54e7788cd08ac0b4eac7a64ecb2c38dc5327ddea8e4"
+      "hash": "327b7dc0ee464ee25183588caa66ef4770182bf669d8cf94e85b7aa7e9f7ada3"
     },
     {
       "url": "manifest.json",

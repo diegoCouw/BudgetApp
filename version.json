@@ -1,7 +1,15 @@
 {
-  "version": "2.1.0+89e4361",
-  "builtAt": "2026-12-31T17:31:05.925Z",
+  "version": "2.1.1+207a40c",
+  "builtAt": "2026-12-31T18:11:43.532Z",
   "changelog": [
+    {
+      "version": "2.1.1",
+      "date": "2026-12-31",
+      "changes": [
+        "Typ je meteen na het openen van het formulier in een ander veld, dan springt de cursor niet meer naar het bedrag.",
+        "De laatste resten van de oude bankkoppeling zijn weg."
+      ]
+    },
     {
       "version": "2.1.0",
       "date": "2026-12-31",

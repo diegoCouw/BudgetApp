@@ -223,7 +223,8 @@ function openAdd(opts) {
   function focusAmount() {
     setTimeout(function () {
       var inp = document.getElementById('amt-in') || document.getElementById('trans-amt');
-      if (inp) inp.focus();
+      // Wie al in een veld bezig is, houdt de cursor: anders belandt de tekst in het bedrag
+      if (inp && !/^(INPUT|SELECT)$/.test(document.activeElement.tagName)) inp.focus();
     }, 80);
   }
 
