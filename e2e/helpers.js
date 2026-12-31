@@ -59,7 +59,6 @@ class Device {
   }
   // De browser schrijft service worker en caches met wat vertraging naar schijf
   async quit() { await this.context.pages()[0].waitForTimeout(2500); await this.context.close(); }
-  close() { return this.context.close(); }
 }
 
 const version = page => page.evaluate(() => APP_VERSION);
@@ -72,7 +71,13 @@ const appCaches = page => page.evaluate(async () => (await caches.keys()).filter
 
 const test = playwright.test.extend({
   site: async ({}, use) => { const s = new Site(); await s.start(); await use(s); await s.stop(); fs.rmSync(s.dir, { recursive: true, force: true }); },
-  device: async ({ browserName }, use) => { const d = new Device(browserName); await use(d); await d.close().catch(() => {}); fs.rmSync(d.profile, { recursive: true, force: true }); },
+  device: async ({ browserName }, use, info) => {
+    playwright.expect(browserName).toBe(info.project.name); // anders test je stilletjes twee keer dezelfde browser
+    const d = new Device(browserName); 
+    await use(d);
+    if (d.context) await d.context.close().catch(() => {});
+    fs.rmSync(d.profile, { recursive: true, force: true });
+  },
 });
 
 module.exports = { test, expect: playwright.expect, version, waitForOffline, appCaches };

@@ -8,5 +8,5 @@ module.exports = defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
-  projects: [{ name: 'chromium' }, { name: 'webkit' }],
+  projects: ['chromium', 'webkit'].map(browserName => ({ name: browserName, use: { browserName } })),
 });
