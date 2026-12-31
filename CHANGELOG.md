@@ -7,6 +7,33 @@ Regels onder `### Technisch` ziet de gebruiker niet. Ontbreekt de huidige versie
 
 ---
 
+## [2.1.0] - 2026-12-31
+
+- Nieuw maandrapport: grootste uitgaven, vergelijking met vorige maand en per categorie, voor elke maand.
+- Vaste betalingen kunnen nu ook elke dag, week of elk jaar, met einddatum en pauze. Ook automatisch sparen kan.
+- Vaste betalingen worden nooit meer dubbel geboekt, ook niet met twee open vensters of na het terugzetten van een back-up.
+- Een back-up samenvoegen maakt geen dubbels meer van uitgaven die je intussen verbeterde.
+- Beschadigde of onvolledige back-ups worden geweigerd. Een import kun je ongedaan maken.
+- De app zegt pas "opgeslagen" als het echt bewaard is, ook als je toestel bijna vol is.
+- Overschrijvingen kun je nu bewerken.
+- De vraag over je maandoverschot onderbreekt je invoer niet meer, en komt ook als je vorige maand pas later aanvult.
+- Zoeken en filteren op soort, rekening, bedrag en periode, over alle maanden heen.
+- Spaardoel met een bedrag en een einddatum, gekoppeld aan een spaarrekening.
+- De export voor Excel heeft aparte kolommen voor uitgaven, inkomsten en overschrijvingen, en vermeldt de rekening.
+- De app haalt niets meer op bij Google. Alles staat op je toestel.
+- Beter leesbaar en te bedienen: grotere knoppen, meer contrast en bediening met het toetsenbord.
+
+### Technisch
+- Bedragen worden overal in hele centen opgeteld. Invoer als 1,005 wordt correct afgerond.
+- Elke schrijfactie wacht op de voltooide databasetransactie. Opgesplitste uitgaven worden in één keer bewaard.
+- Elke automatische boeking draagt `recurringId` en `recurringPeriod`.
+- Back-upschema 3 met tellingen. Schema 1 en 2 blijven leesbaar.
+- Content-Security-Policy, lokale lettertypes, geen externe verbindingen.
+- Verwijderd: `app/backend`, `app/frontend`, `AZURE.md` en `deploy-backend.yml`.
+- CI: lint, repositorycontrole, invarianttests, volledige gebruikersscenario's in Chromium en WebKit, en een controle na publicatie.
+
+---
+
 ## [2.0.0] - 2026-12-31
 
 - Je geeft je uitgaven nu zelf in. De bankkoppeling is verwijderd.

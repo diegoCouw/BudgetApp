@@ -6,6 +6,7 @@ require('fake-indexeddb/auto');
 // db.js calls ymKey() as a global — provide it from format.js
 const fmt = require('../pwa/js/format.js');
 global.ymKey = fmt.ymKey;
+Object.assign(global, require('../pwa/js/logic.js'));
 
 const db = require('../pwa/js/db.js');
 
@@ -284,10 +285,57 @@ test('replaceAllData laat bestaande data staan als een record ongeldig is', asyn
   expect((await db.getAllTxs())[0].desc).toBe('blijft');
 });
 
-test('bookRecurring boekt en werkt de domiciliering samen bij', async () => {
-  const id = await db.addRecord('recurring', { amount: 9, cat: 'wonen', desc: 'Huur', dayOfMonth: 1, lastProcessedYM: null });
-  await db.bookRecurring({ id, amount: 9, cat: 'wonen', desc: 'Huur', dayOfMonth: 1, lastProcessedYM: '2026-11' },
-    [{ amount: 9, cat: 'wonen', date: '2026-11-01', ym: '2026-11', type: 'expense' }]);
-  expect(await db.getAllTxs()).toHaveLength(1);
-  expect((await db.getAllRecords('recurring'))[0].lastProcessedYM).toBe('2026-11');
+// Laat de browser de transactie terugdraaien nadat de aanvraag zelf al gelukt was, zoals bij volle opslag
+async function withFullStorage(run) {
+  const real = await db.openDB();
+  const fake = { transaction: (...a) => {
+    const tx = real.transaction(...a), store = tx.objectStore.bind(tx);
+    tx.objectStore = n => {
+      const o = store(n);
+      ['add', 'put'].forEach(m => { const f = o[m].bind(o); o[m] = v => { const r = f(v); r.addEventListener('success', () => tx.abort()); return r; }; });
+      return o;
+    };
+    return tx;
+  } };
+  db._setDB(fake);
+  try { return await run(); } finally { db._setDB(real); }
+}
+
+const TX = { amount: 9, cat: 'overig', date: '2026-11-01', ym: '2026-11', desc: 'x', ts: 1, type: 'expense' };
+
+test('volle opslag: opslaan mislukt zichtbaar en er staat niets half bewaard', async () => {
+  await withFullStorage(async () => {
+    await expect(db.addTx(TX)).rejects.toBeDefined();
+    await expect(db.addTxs([TX, TX])).rejects.toBeDefined();
+    await expect(db.addRecord('goals', { label: 'x' })).rejects.toBeDefined();
+  });
+  expect(await db.getAllTxs()).toEqual([]);
+  expect(await db.getAllRecords('goals')).toEqual([]);
+});
+
+test('volle opslag tijdens een import: alles blijft zoals het was', async () => {
+  await db.addTx({ ...TX, desc: 'blijft' });
+  await withFullStorage(() => expect(db.replaceAllData({ transactions: [{ ...TX, id: 1 }], categories: [], accounts: [], recurring: [], goals: [] })).rejects.toBeDefined());
+  expect((await db.getAllTxs()).map(t => t.desc)).toEqual(['blijft']);
+});
+
+test('addTxs bewaart alle delen of geen enkel', async () => {
+  const ids = await db.addTxs([TX, { ...TX, amount: 2 }]);
+  expect(ids).toHaveLength(2);
+  await expect(db.addTxs([TX, { ...TX, id: ids[0] }])).rejects.toBeDefined(); // tweede botst
+  expect(await db.getAllTxs()).toHaveLength(2);
+});
+
+test('delTxs verwijdert meerdere transacties samen', async () => {
+  const ids = await db.addTxs([TX, TX, TX]);
+  await db.delTxs(ids.slice(0, 2));
+  expect((await db.getAllTxs()).map(t => t.id)).toEqual([ids[2]]);
+});
+
+test('veiligheidskopie bewaren, lezen en wissen', async () => {
+  expect(await db.loadSafetyCopy()).toBeUndefined();
+  await db.saveSafetyCopy({ exported: 'nu', transactions: [TX] });
+  expect((await db.loadSafetyCopy()).transactions).toEqual([TX]);
+  await db.clearSafetyCopy();
+  expect(await db.loadSafetyCopy()).toBeUndefined();
 });

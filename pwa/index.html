@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <!-- Alles blijft op dit toestel: de browser weigert elke verbinding met een andere server -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <title>Prospero</title>
 
   <!-- PWA -->
@@ -13,10 +16,6 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Prospero">
   <meta name="theme-color" content="#0D9488">
-
-  <!-- Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 
   <!-- Styles -->
   <link rel="stylesheet" href="css/app.css">
@@ -49,11 +48,11 @@
     <!-- Home / Overzicht -->
     <div class="view active" id="view-home">
       <div class="month-nav">
-        <button class="month-nav-btn" id="h-prev">
+        <button class="month-nav-btn" id="h-prev" type="button" aria-label="Vorige maand">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg>
         </button>
-        <span class="month-label" id="h-mlabel"></span>
-        <button class="month-nav-btn" id="h-next">
+        <span class="month-label" aria-live="polite" id="h-mlabel"></span>
+        <button class="month-nav-btn" id="h-next" type="button" aria-label="Volgende maand">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg>
         </button>
       </div>
@@ -68,42 +67,59 @@
     <!-- Transacties -->
     <div class="view" id="view-transacties">
       <div class="month-nav">
-        <button class="month-nav-btn" id="t-prev">
+        <button class="month-nav-btn" id="t-prev" type="button" aria-label="Vorige maand">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg>
         </button>
-        <span class="month-label" id="t-mlabel"></span>
-        <button class="month-nav-btn" id="t-next">
+        <span class="month-label" aria-live="polite" id="t-mlabel"></span>
+        <button class="month-nav-btn" id="t-next" type="button" aria-label="Volgende maand">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg>
         </button>
       </div>
-      <!-- Date range filter -->
-      <div class="date-filter">
-        <div class="date-filter-toggle" id="t-filter-toggle">
-          <span>Van–Tot filter</span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-        </div>
-        <div id="t-filter-fields" hidden>
-          <div class="date-filter-fields">
-            <input class="form-in" type="date" id="t-from">
-            <span class="date-filter-sep">t/m</span>
-            <input class="form-in" type="date" id="t-to">
-          </div>
-          <button class="btn-ghost" id="t-filter-clear" style="margin:0 14px 14px;width:calc(100% - 28px);">Filter wissen</button>
-        </div>
-      </div>
       <div class="search-wrap">
-        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-        <input class="search-in" type="search" id="t-search" placeholder="Zoek op omschrijving of categorie…" autocomplete="off">
+        <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+        <input class="search-in" type="search" id="t-search" placeholder="Zoek op omschrijving, categorie of tag…" aria-label="Zoeken" autocomplete="off">
       </div>
+      <div class="date-filter">
+        <button class="date-filter-toggle" id="t-filter-toggle" type="button" aria-expanded="false" aria-controls="t-filter-fields">
+          <span>Filteren en sorteren</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div id="t-filter-fields" class="filter-grid" hidden>
+          <label>Periode<select class="form-in" id="f-scope">
+            <option value="month">Deze maand</option><option value="all">Alle maanden</option><option value="range">Eigen periode</option></select></label>
+          <label>Soort<select class="form-in" id="f-type">
+            <option value="">Alles</option><option value="expense">Uitgaven</option><option value="income">Inkomsten</option><option value="transfer">Overschrijvingen</option></select></label>
+          <div id="f-range" class="filter-pair" hidden>
+            <label>Van<input class="form-in" type="date" id="t-from"></label>
+            <label>Tot en met<input class="form-in" type="date" id="t-to"></label>
+          </div>
+          <label>Rekening<select class="form-in" id="f-account"><option value="0">Alle rekeningen</option></select></label>
+          <label>Sorteren<select class="form-in" id="f-sort">
+            <option value="date-desc">Nieuwste eerst</option><option value="date-asc">Oudste eerst</option>
+            <option value="amount-desc">Hoogste bedrag</option><option value="amount-asc">Laagste bedrag</option></select></label>
+          <div class="filter-pair">
+            <label>Vanaf (€)<input class="form-in" type="number" inputmode="decimal" min="0" step="0.01" id="f-min"></label>
+            <label>Tot (€)<input class="form-in" type="number" inputmode="decimal" min="0" step="0.01" id="f-max"></label>
+          </div>
+          <button class="btn-ghost" id="t-filter-clear" type="button">Alles wissen</button>
+        </div>
+      </div>
+      <p class="hint" id="t-summary" role="status"></p>
       <div id="t-list"></div>
     </div>
 
-    <!-- Statistieken -->
+    <!-- Maandrapport -->
     <div class="view" id="view-statistieken">
-      <p class="section-label">Laatste 6 maanden</p>
-      <div class="card"><div class="bar-chart-inner" id="s-monthly"></div></div>
-      <p class="section-label" id="s-cats-label">Per categorie</p>
-      <div class="card"><div class="bar-chart-inner" id="s-cats"></div></div>
+      <div class="month-nav">
+        <button class="month-nav-btn" id="s-prev" type="button" aria-label="Vorige maand">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <span class="month-label" aria-live="polite" id="s-mlabel"></span>
+        <button class="month-nav-btn" id="s-next" type="button" aria-label="Volgende maand">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      </div>
+      <div id="s-body"></div>
     </div>
 
   </main>
@@ -116,8 +132,8 @@
   </button>
 
   <!-- ── Bottom navigation ── -->
-  <nav id="bnav">
-    <button class="nb active" data-v="home">
+  <nav id="bnav" aria-label="Hoofdmenu">
+    <button class="nb active" data-v="home" aria-current="page">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
         <polyline points="9,22 9,12 15,12 15,22"/>
@@ -138,7 +154,7 @@
         <line x1="12" y1="20" x2="12" y2="4"/>
         <line x1="6" y1="20" x2="6" y2="14"/>
       </svg>
-      Statistieken
+      Rapport
     </button>
   </nav>
 
@@ -146,7 +162,7 @@
 
 <!-- ── Modal bottom sheet ── -->
 <div id="moverlay" hidden>
-  <div id="msheet">
+  <div id="msheet" role="dialog" aria-modal="true" aria-label="Venster" tabindex="-1">
     <div class="mhandle"></div>
     <div id="mcontent"></div>
   </div>

@@ -2,229 +2,157 @@
 
 [![CI / Deploy](https://github.com/diegoCouw/BudgetApp/actions/workflows/ci.yml/badge.svg)](https://github.com/diegoCouw/BudgetApp/actions/workflows/ci.yml)
 
-Persoonlijke budget- en spaartrackerapp voor één gebruiker. Alle gegevens staan lokaal op het apparaat (IndexedDB), zonder account of server.
+Persoonlijke budget-app voor één gebruiker. Je geeft zelf je uitgaven in, ziet welke dagen nog ontbreken, en volgt je saldo, budgetten en maandrapport op.
 
-**Kernfunctionaliteit:** elke dag zelf je uitgaven ingeven → zien welke dagen nog ontbreken → budget en saldo opvolgen.
-
-**Productie (PWA):** [https://diegocouw.github.io/BudgetApp/](https://diegocouw.github.io/BudgetApp/)
-
----
-
-## Monorepo-structuur
-
-```
-BudgetApp/
-├── pwa/                        # Vanilla JS PWA — live op GitHub Pages
-│   ├── index.html
-│   ├── sw.js                   # Service worker: serveert enkel de actieve versie
-│   ├── manifest.json
-│   ├── css/app.css
-│   ├── js/
-│   │   ├── version.js          # Wordt bij elke build vervangen
-│   │   ├── format.js           # Helpers: eur(), ymKey(), fmtDay(), esc(), categorieën
-│   │   ├── logic.js            # Pure rekenlogica: saldo, domicilieringen, dagstrook, back-up
-│   │   ├── db.js               # IndexedDB-wrapper (5 stores)
-│   │   ├── render.js           # View-renderers (home, transacties, statistieken)
-│   │   ├── modal.js            # Invoer, dagdetail, bewerken, instellingen, back-up
-│   │   ├── update.js           # Updates controleren, tonen en installeren
-│   │   └── app.js              # Boot, global state, service worker
-│   └── icons/
-│
-├── app/
-│   ├── frontend/               # Angular 22 + Capacitor (toekomstige native app — niet actief)
-│   │
-│   └── backend/                # ASP.NET Core 11 Minimal API — niet meer in gebruik sinds v2.0.0
-│       ├── Endpoints/
-│       │   ├── AuthEndpoints.cs    POST /auth/login
-│       │   ├── BankEndpoints.cs    POST /bank/connect, GET /bank/callback,
-│       │   │                       GET /bank/sync, GET /transactions,
-│       │   │                       PATCH /transactions/{id}/category
-│       │   ├── PushEndpoints.cs    POST /push/subscribe, DELETE /push/subscribe,
-│       │   │                       POST /push/notify
-│       │   └── HealthEndpoints.cs  GET /health, GET /health/db
-│       ├── Services/
-│       │   ├── TokenService.cs             JWT generatie (HS256, 60 min)
-│       │   ├── EnableBankingService.cs     Enable Banking API-wrapper
-│       │   ├── BankSessionStore.cs         Database-backed sessie store
-│       │   └── PushNotificationService.cs  Web Push via VAPID
-│       ├── Data/
-│       │   ├── AppDbContext.cs         EF Core DbContext
-│       │   └── Entities.cs            TransactionEntity, BankSessionEntity, PushSubscriptionEntity
-│       ├── Migrations/                EF Core migrations (auto-apply bij deploy)
-│       ├── Program.cs                 DI, CORS, JWT, auto-migrate
-│       └── Dockerfile                 Multi-stage build, poort 8080
-│
-├── scripts/build.js            # Bouwt pwa/ → dist/ met versie, version.json en precache.json
-├── e2e/                        # Playwright-tests van het updatesysteem
-├── tests/                      # Jest unit tests voor pwa/js/
-│   ├── format.test.js
-│   ├── logic.test.js
-│   ├── update.test.js
-│   └── db.test.js
-│
-├── app/Prospero.slnx           # Visual Studio solution
-└── .github/workflows/
-    ├── ci.yml                  # Tests + deploy PWA naar GitHub Pages
-    └── deploy-backend.yml      # Enkel handmatig: Docker build + deploy naar Azure
-```
+- **Alles staat op je toestel.** Geen account, geen server, geen bankkoppeling, geen verbinding met derden.
+- **Werkt zonder internet** zodra de app één keer geopend is.
+- **Adres:** [https://diegocouw.github.io/BudgetApp/](https://diegocouw.github.io/BudgetApp/)
 
 ---
 
-## PWA installeren op iPhone
+## Installeren op iPhone
 
-1. Open [https://diegocouw.github.io/BudgetApp/](https://diegocouw.github.io/BudgetApp/) in **Safari**
-2. Tik op het deel-icoon (vierkantje met pijltje omhoog)
-3. Kies **"Voeg toe aan beginscherm"**
-4. App opent voortaan als standalone app zonder adresbalk
+1. Open het adres in **Safari**.
+2. Tik op het deel-icoon (vierkantje met pijl omhoog).
+3. Kies **Zet op beginscherm**.
 
-> **Opgelet:** verwijder je de app van je beginscherm, dan kunnen je gegevens mee verdwijnen.
-> Maak altijd eerst een back-up via Instellingen → Back-up maken.
+> **Opgelet:** verwijder je de app van je beginscherm of wis je de websitegegevens, dan ben je je gegevens kwijt. Maak altijd eerst een back-up.
 
 ---
 
-## Back-up
+## Wat de app doet
 
-Instellingen → **Back-up maken** bewaart alles in één JSON-bestand (op iPhone via het deelmenu → "Bewaar in Bestanden").
-**Back-up terugzetten** laat je kiezen tussen samenvoegen (zonder dubbels) en alles vervangen.
-
----
-
-## Omgevingen
-
-| Branch | URL | Doel |
-|---|---|---|
-| `main` | `/BudgetApp/` | Productie — dagelijks gebruik |
-
-Bij push naar `main` test, bouwt en publiceert de CI automatisch naar de branch `gh-pages`.
-
-> **Deploy flow:** feature branch → PR naar `main` → merge → automatische deploy.
+| Onderdeel | Werking |
+|---|---|
+| **Overzicht** | Uitgaven van vandaag, de laatste 7 dagen met ontbrekende dagen, saldo, verdeling per categorie, doelen |
+| **Invoeren** | Uitgave, inkomst of overschrijving. Een uitgave kun je opsplitsen over categorieën; de delen moeten samen exact het totaal zijn |
+| **Vaste betalingen** | Elke dag, week, maand of jaar, met begin- en einddatum en pauze. Ook automatisch sparen |
+| **Transacties** | Zoeken, filteren op periode, soort, rekening en bedrag, sorteren |
+| **Rapport** | Per maand: totalen, vergelijking met vorige maand, categorieën, grootste uitgaven, vaste betalingen, laatste 6 maanden |
+| **Doelen** | Budget per maand, categorie of periode; spaardoel per maand of een bedrag op een spaarrekening |
+| **Back-up en export** | Volledige back-up (JSON) en een lijst voor Excel (CSV) |
 
 ---
 
-## Backend (niet meer in gebruik)
+## Rekenregels
 
-Tot v1.4 haalde een ASP.NET Core backend op Azure banktransacties op via Enable Banking en bewaarde die in Neon PostgreSQL.
-Sinds v2.0.0 gebruikt de app die niet meer. De code staat nog in `app/backend/` voor het geval synchronisatie tussen toestellen
-ooit nodig is; daarvoor ontbreken nog endpoints om transacties toe te voegen, te wijzigen en te verwijderen.
-Zie [AZURE.md](AZURE.md) voor beheer en opruimen.
+- Bedragen worden altijd in **hele centen** opgeteld. Een halve cent wordt naar boven afgerond.
+- **Saldo** = beginsaldo + inkomsten − uitgaven ± overschrijvingen, tot en met vandaag. Transacties in de toekomst tellen nog niet mee.
+- Er is **één zichtrekening**. Alle inkomsten en uitgaven lopen daarover. Spaarrekeningen veranderen enkel door overschrijvingen.
+- Een **overschrijving** is nooit een uitgave of inkomst en verandert je totale vermogen niet.
+- Een **opgesplitste uitgave** wordt bewaard als één boeking per deel, allemaal tegelijk of geen enkele.
+- Een **saldocorrectie** telt mee als gewone uitgave of inkomst, met een duidelijke naam. Zo blijft het saldo kloppen.
+- Een **doel** is enkel een berekening. Het verplaatst nooit geld.
+- **Gemiddeld per dag** in een lopende maand deelt door het aantal dagen tot vandaag.
+
+### Vaste betalingen
+
+Elke automatische boeking hoort bij één periode van één vaste betaling. Een verwerkte periode wordt nooit opnieuw geboekt: niet na herladen, niet met twee open vensters, niet na het samenvoegen van een back-up en ook niet als je de boeking verwijdert.
+Open je de app maanden niet, dan worden alle gemiste boekingen op de juiste datum toegevoegd, tot 3 jaar terug.
+Dag 29, 30 of 31 wordt de laatste dag in kortere maanden. Na een pauze wordt niets ingehaald.
 
 ---
 
-## Ontwikkelworkflow
+## Back-up en herstel
+
+**Maken:** Instellingen → Back-up maken. Op iPhone kies je daarna "Bewaar in Bestanden". De app herinnert je er regelmatig aan.
+
+**Terugzetten:** Instellingen → Back-up terugzetten. De app controleert eerst het hele bestand en toont wat erin zit.
+
+- **Samenvoegen** voegt toe wat ontbreekt en maakt geen dubbels. Een uitgave die je na de back-up verwijderde, kan terugkomen.
+- **Alles vervangen** maakt het toestel gelijk aan de back-up.
+
+Een beschadigde of onvolledige back-up, of één uit een nieuwere versie, wordt geweigerd en verandert niets. Een geslaagde import kun je ongedaan maken via Instellingen.
+
+> Het bestand is **niet versleuteld**. Bewaar het op een plek die je vertrouwt.
+
+**Excel:** de export is een CSV-bestand met aparte kolommen voor uitgave, inkomst en overschrijving. Dubbelklikken volstaat bij een Belgische of Nederlandse instelling. De export is geen back-up.
+
+---
+
+## Updates
+
+Een nieuwe versie wordt nooit vanzelf actief.
+
+1. De app kijkt bij het openen of er een nieuwe versie is, of via Instellingen → Controleer op updates.
+2. Je ziet wat er verandert en kiest "Update nu" of "Later".
+3. Elk bestand wordt gedownload en gecontroleerd (SHA-256). Pas als alles klopt, schakelt de app over. Anders blijft de oude versie werken.
+
+Je gegevens blijven bij een update altijd staan.
+
+---
+
+## Ontwikkelen
+
+Vereist: Node 22. De app zelf gebruikt geen externe pakketten.
 
 ```bash
-# Nieuwe feature
-git checkout -b feat/mijn-feature  # of fix/ of chore/
-
-# Werk, commit, push
-git add ...
-git commit -m "feat: omschrijving"
-git push origin feat/mijn-feature
-
-# PR aanmaken naar main
-gh pr create --title "feat: omschrijving" --base main
-
-# CI draait tests → goedkeuren → merge
-# Automatisch: deploy PWA
-# Automatisch: branch verwijderd na merge
+npm ci
+npm run lint          # stijl en fouten
+npm run check         # geen geheimen, externe servers of backend; versie en manifest
+npm test              # rekenregels, invarianten, integratie, database, versies
+npm run coverage      # idem, faalt onder de minimale dekking
+npm run build         # maakt dist/
+npx playwright install chromium webkit   # eenmalig
+npm run test:e2e      # de app in echte browsers
 ```
 
-**Nooit direct naar `main` pushen** — altijd via PR.
+```
+pwa/                  De app
+  index.html, sw.js, manifest.json, css/, fonts/, icons/
+  js/format.js        Bedragen, datums en categorieën tonen
+  js/logic.js         Alle rekenregels, zonder scherm of database
+  js/db.js            Lokale database (IndexedDB)
+  js/render.js        Overzicht, transacties en rapport
+  js/modal.js         Invoeren, instellingen, back-up
+  js/update.js        Updates tonen en installeren
+  js/app.js           Opstarten
+scripts/              build.js, check-repo.js, verify-live.js
+tests/                Jest
+e2e/                  Playwright: app.spec.js (gebruik) en update.spec.js (updates)
+docs/                 Auditrapport
+```
 
 ---
 
-## Een nieuwe versie publiceren
+## Publiceren
 
-1. Verhoog de versie: `npm version 2.1.0 --no-git-tag-version` (past `package.json` en `package-lock.json` aan).
-2. Zet bovenaan `CHANGELOG.md`:
-   ```
-   ## [2.1.0] - 2027-01-10
+```
+branch  →  pull request  →  alle controles groen  →  merge naar main  →  publicatie  →  controle van de live site
+```
 
-   - Wat er verandert, in gewone taal.
-   ```
-3. Commit op een branch, open een PR en merge naar `main`.
+Nooit rechtstreeks naar `main` pushen.
 
-De CI voegt de commit toe (`2.1.0+abc1234`), test in Chromium en WebKit en publiceert. Ontbreekt de versie in de changelog, dan mislukt de build.
-Laat je het nummer gelijk, dan toont de app "Kleine verbeteringen achter de schermen".
-Een fout terugdraaien? Zet de oude code terug, maar geef een hoger nummer.
+**Nieuwe versie:** `npm version 2.2.0 --no-git-tag-version` en bovenaan `CHANGELOG.md` een blok `## [2.2.0] - 2027-01-10` met regels in gewone taal. De app toont die regels. Ontbreekt het blok, dan mislukt de build.
 
 | Increment | Wanneer |
 |---|---|
 | `major` | Grote herwerking |
-| `minor` | Nieuwe feature |
+| `minor` | Nieuwe functie |
 | `patch` | Bugfix |
 
----
+**GitHub Actions** (`.github/workflows/ci.yml`):
 
-## Tests
+| Taak | Controleert |
+|---|---|
+| Lint, syntax en veiligheid | Syntax, ESLint, repositorycontrole, kwetsbaarheden |
+| Unit, invarianten en integratie | Alle Jest-tests met dekkingsgrens, ook in andere tijdzones |
+| Playwright (chromium, webkit) | Volledige scenario's, offline, back-up, Excel, updates |
+| Build | De bestanden die gepubliceerd worden |
+| **Tests** | Faalt als één van de vorige niet slaagde. Verplicht vóór een merge |
+| Deploy productie | Enkel op `main` en enkel na **Tests** |
+| Controle van de live site | Versie en hash van elk gepubliceerd bestand |
 
-109 unit tests voor de PWA-logica (Jest + fake-indexeddb) + 61 backend tests (xUnit + WebApplicationFactory).
-
-```bash
-cd BudgetApp          # root van de repo
-npm install           # eenmalig
-npm test              # alle PWA tests
-npm run coverage      # met coverage-rapport
-
-# Updatesysteem in echte browsers
-npx playwright install chromium webkit   # eenmalig
-npm run test:e2e
-
-# Backend tests
-dotnet test app/backend.Tests/Prospero.Api.Tests.csproj -v minimal
-dotnet test app/backend.Tests/Prospero.Api.Tests.csproj /p:CollectCoverage=true  # met coverage check (threshold 75%)
-```
-
-PWA coverage: `pwa/js/format.js`, `pwa/js/logic.js` en `pwa/js/db.js`.  
-Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations en gegenereerde bestanden.
-
----
-
-## Architectuur PWA
-
-### Global state (pwa/js/app.js)
-
-```js
-var curY          // Huidig geselecteerd jaar (Number)
-var curM          // Huidig geselecteerde maand, 0-gebaseerd (Number)
-var activeV       // Actieve view: 'home' | 'transacties' | 'statistieken'
-```
-
-Script-laadvolgorde: `version.js → format.js → logic.js → db.js → render.js → modal.js → update.js → app.js`
-
-### IndexedDB (pwa/js/db.js)
-
-Database: `budget_v1` (versie 2), 5 stores:
-
-| Store | Sleutel | Beschrijving |
-|---|---|---|
-| `txs` | id (auto) | Transacties |
-| `categories` | id (auto) | Eigen categorieën |
-| `accounts` | id (auto) | Rekeningen |
-| `recurring` | id (auto) | Domicilieringen |
-| `goals` | id (auto) | Spaar- en budgetdoelen |
-
-### Service Worker & Updates
-
-Een nieuwe versie wordt nooit vanzelf actief.
-
-1. De app haalt `version.json` op bij het openen, bij nieuw internet en bij terugkeer na meer dan 3 uur. Of via Instellingen → "Controleer op updates".
-2. Is de versie anders, dan toont ze de wijzigingen met "Update nu" en "Later". Tijdens het invoeren wacht het venster tot je klaar bent.
-3. Bij "Update nu" downloadt de service worker elk bestand in een nieuwe cache en controleert de SHA-256.
-4. Klopt alles, dan zet hij de verwijzing naar de actieve versie om, ruimt de oude cache op en herlaadt de app. Klopt er iets niet, dan blijft de oude versie werken.
-
----
-
-## Beveiliging
-
-- Alle data staat lokaal op het apparaat (IndexedDB) — geen account, geen cloud-sync
-- Service Worker serveert de app offline vanuit cache
-- Een back-upbestand is niet versleuteld: bewaar het op een plek die je vertrouwt
+**Terugdraaien:** zet de oude code terug en geef een **hoger** versienummer. Toestellen gaan nooit terug naar een lager nummer.
 
 ---
 
 ## Problemen oplossen
 
-**App toont oude versie:**  
-Dat is normaal tot je op "Update nu" tikt. Instellingen → "Controleer op updates".  
-Wis geen websitedata in Safari zonder back-up: daar staan ook je uitgaven in.
+| Probleem | Oplossing |
+|---|---|
+| Oude versie blijft staan | Normaal tot je op "Update nu" tikt |
+| Oud icoon op het beginscherm | iOS vernieuwt het niet. Maak een back-up, verwijder de app, zet ze opnieuw op het beginscherm en zet de back-up terug |
+| Saldo klopt niet met de bank | Instellingen → Rekeningen → vul je echte saldo in |
+| "De opslag van je toestel is vol" | Er is niets opgeslagen. Maak plaats vrij en probeer opnieuw |
+| De app start niet | Herlaad de pagina. Wis geen websitegegevens zonder back-up |

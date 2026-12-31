@@ -2,19 +2,20 @@
 var curY          = new Date().getFullYear();
 var curM          = new Date().getMonth();
 var activeV       = 'home';
-var curDateFrom   = null;  // date range filter for transacties view
-var curDateTo     = null;
 var _accounts     = [];    // loaded at boot, shared with modal.js
 
 // ── Navigation ──────────────────────────────────────────────────────────
 function switchView(v) {
   activeV = v;
+  _listMax = LIST_STEP;
+  document.getElementById('main').scrollTop = 0;
   document.querySelectorAll('.view').forEach(function (el) {
     el.classList.remove('active');
   });
   document.getElementById('view-' + v).classList.add('active');
   document.querySelectorAll('.nb').forEach(function (b) {
     b.classList.toggle('active', b.dataset.v === v);
+    if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   render();
 }
@@ -63,6 +64,8 @@ function wire() {
     if (e.key === 'Escape' && !document.getElementById('moverlay').hidden) closeModal();
   });
 
+  document.addEventListener('keydown', trapFocus);
+
   // Month navigation
   function prevNext(prevId, nextId) {
     document.getElementById(prevId).addEventListener('click', function () {
@@ -76,29 +79,43 @@ function wire() {
   }
   prevNext('h-prev', 'h-next');
   prevNext('t-prev', 't-next');
+  prevNext('s-prev', 's-next');
 
-  // Date range filter
+  // Zoeken en filteren
+  var F = {
+    'f-scope': ['scope'], 'f-type': ['type'], 'f-account': ['accountId', Number], 'f-sort': ['sort'],
+    't-from': ['from'], 't-to': ['to'],
+    'f-min': ['min', function (v) { return parseAmount(v) || 0; }], 'f-max': ['max', function (v) { return parseAmount(v) || 0; }],
+  };
+  function applyFilter() {
+    _listMax = LIST_STEP;
+    document.getElementById('f-range').hidden = txFilter.scope !== 'range';
+    renderTransacties();
+  }
+  Object.keys(F).forEach(function (id) {
+    document.getElementById(id).addEventListener('change', function () {
+      txFilter[F[id][0]] = F[id][1] ? F[id][1](this.value) : this.value;
+      applyFilter();
+    });
+  });
+  document.getElementById('t-search').addEventListener('input', function () { txFilter.q = this.value; applyFilter(); });
   document.getElementById('t-filter-toggle').addEventListener('click', function () {
     var fields = document.getElementById('t-filter-fields');
-    var toggle = document.getElementById('t-filter-toggle');
     fields.hidden = !fields.hidden;
-    toggle.classList.toggle('active', !fields.hidden);
-  });
-  document.getElementById('t-from').addEventListener('change', function () {
-    curDateFrom = this.value || null;
-    if (activeV === 'transacties') renderTransacties();
-  });
-  document.getElementById('t-to').addEventListener('change', function () {
-    curDateTo = this.value || null;
-    if (activeV === 'transacties') renderTransacties();
+    this.setAttribute('aria-expanded', String(!fields.hidden));
+    // Rekeningen kunnen intussen gewijzigd zijn
+    document.getElementById('f-account').innerHTML = '<option value="0">Alle rekeningen</option>' + _accounts.map(function (a) {
+      return '<option value="' + a.id + '"' + (a.id === txFilter.accountId ? ' selected' : '') + '>' + esc(a.name) + '</option>';
+    }).join('');
   });
   document.getElementById('t-filter-clear').addEventListener('click', function () {
-    curDateFrom = null; curDateTo = null;
-    document.getElementById('t-from').value = '';
-    document.getElementById('t-to').value   = '';
-    document.getElementById('t-filter-fields').hidden = true;
-    document.getElementById('t-filter-toggle').classList.remove('active');
-    if (activeV === 'transacties') renderTransacties();
+    txFilter = { scope: 'month', q: '', type: '', accountId: 0, from: '', to: '', min: 0, max: 0, sort: 'date-desc' };
+    document.getElementById('t-search').value = '';
+    Object.keys(F).forEach(function (id) {
+      var v = txFilter[F[id][0]];
+      document.getElementById(id).value = id === 'f-account' ? '0' : (v || '');
+    });
+    applyFilter();
   });
 }
 
@@ -110,24 +127,13 @@ async function checkRollover() {
     var prevM   = today.getMonth() === 0 ? 11 : today.getMonth() - 1;
     var prevY   = today.getMonth() === 0 ? today.getFullYear() - 1 : today.getFullYear();
     var prevYm  = ymKey(prevY, prevM);
-    if (stored[prevYm]) return;
+    // 'no_surplus' komt van vóór 2.1.0 en is geen antwoord: je kunt vorige maand intussen aangevuld hebben
+    if (stored[prevYm] && stored[prevYm] !== 'no_surplus') return;
 
-    var allTx   = await getAllTxs();
-    var monthTx = allTx.filter(function (t) { return t.ym === prevYm; });
-    var income  = monthTx.filter(function (t) { return t.type === 'income'; })
-                         .reduce(function (s, t) { return s + t.amount; }, 0);
-    var expense = monthTx.filter(function (t) { return (t.type || 'expense') === 'expense'; })
-                         .reduce(function (s, t) { return s + t.amount; }, 0);
-    var surplus = Math.round((income - expense) * 100) / 100;
+    var surplus = totalsOf((await getAllTxs()).filter(function (t) { return t.ym === prevYm; })).net;
 
-    if (surplus <= 0) {
-      stored[prevYm] = 'no_surplus';
-      localStorage.setItem('budget_rollover', JSON.stringify(stored));
-      return;
-    }
-
-    openRollover(surplus, prevYm);
-  } catch (e) { console.warn('checkRollover:', e); }
+    if (surplus > 0 && document.getElementById('moverlay').hidden) openRollover(surplus, prevYm);
+  } catch (e) { console.warn('checkRollover:', e && e.name); }
 }
 
 // iOS kent enkel meldingen via de service worker; new Notification() faalt daar.
@@ -149,62 +155,39 @@ async function checkNotifications() {
     if (!active.length) return;
 
     var today   = todayISO();
-    var now     = new Date();
     var curYm   = today.slice(0, 7);
-    var txs     = await getTxsByYM(now.getFullYear(), now.getMonth());
-    var expenses = txs.filter(function (t) { return (t.type || 'expense') === 'expense'; });
-    var expTotal = expenses.reduce(function (s, t) { return s + t.amount; }, 0);
+    var all     = await getAllTxs();
 
     for (var i = 0; i < active.length; i++) {
-      var goal   = active[i];
-      var key    = 'g' + goal.id + '_' + curYm;
-      if (stored[key]) continue;
-
-      var spent = 0;
-      if (goal.type === 'category') {
-        spent = expenses.filter(function (t) { return t.cat === goal.catId; })
-                        .reduce(function (s, t) { return s + t.amount; }, 0);
-      } else if (goal.type === 'total') {
-        spent = expTotal;
-      } else if (goal.type === 'period' && goal.dateFrom && goal.dateTo) {
-        var rangeEnd = today > goal.dateTo ? goal.dateTo : today;
-        var rTxs = await getTxsByDateRange(goal.dateFrom, rangeEnd);
-        spent = rTxs.filter(function (t) { return (t.type || 'expense') === 'expense'; })
-                    .reduce(function (s, t) { return s + t.amount; }, 0);
-      } else { continue; }
-
-      var pct = goal.amount > 0 ? spent / goal.amount * 100 : 0;
-      if (pct < 80) continue;
+      var goal = active[i];
+      if (isSavingGoal(goal)) continue;
+      var spent = goalValue(goal, all, _accounts, curYm, today);
+      var pct   = goalProgress(goal, spent).pct;
+      // Eén melding bij 80% en nog één bij overschrijding
+      var level = spent > goal.amount ? 'over' : (pct >= 80 ? 'bijna' : null);
+      var key   = 'g' + goal.id + '_' + (goal.type === 'period' ? goal.dateFrom : curYm) + '_' + level;
+      if (!level || stored[key]) continue;
 
       stored[key] = true;
-      var title = pct >= 100 ? 'Budget overschreden!' : 'Budget bijna op (' + Math.round(pct) + '%)';
-      var body  = goal.label + ': ' + eur(spent) + ' van ' + eur(goal.amount);
-
-      await notify(title, body, key);
+      await notify(level === 'over' ? 'Budget overschreden!' : 'Budget bijna op (' + pct + '%)',
+        goal.label + ': ' + eur(spent) + ' van ' + eur(goal.amount), key);
     }
     localStorage.setItem('budget_notif', JSON.stringify(stored));
-  } catch (e) { console.warn('checkNotifications:', e); }
+  } catch (e) { console.warn('checkNotifications:', e && e.name); }
 }
 
-// ── Recurring payments processor ────────────────────────────────────────
-// Geeft het aantal nieuwe boekingen terug.
+// ── Vaste betalingen ────────────────────────────────────────────────────
+// Boekt alles wat vervallen is, ook van perioden waarin de app niet geopend werd.
+// bookRecurring zorgt dat elke periode hoogstens één keer geboekt wordt.
 async function processRecurring() {
   var booked = 0;
   try {
     var items = await getAllRecords('recurring');
-    for (var i = 0; i < items.length; i++) {
-      var item = items[i];
-      var due  = recurringDue(item, todayISO());
-      if (!due.length) continue;
-      var type = item.type || 'expense';
-      item.lastProcessedYM = due[due.length - 1].ym;
-      await bookRecurring(item, due.map(function (d) {
-        return { amount: item.amount, cat: type === 'income' ? 'inkomst' : (item.cat || 'overig'),
-                 date: d.date, ym: d.ym, desc: item.desc || '', ts: Date.now(), type: type, tags: [], auto: true };
-      }));
-      booked += due.length;
-    }
-  } catch (e) { console.warn('processRecurring:', e); }
+    for (var i = 0; i < items.length; i++) booked += await bookRecurring(items[i].id, todayISO());
+  } catch (e) {
+    console.warn('processRecurring:', e && e.name);
+    toast('Vaste betalingen boeken is mislukt. Ze worden later opnieuw geprobeerd.');
+  }
   if (booked) toast(booked === 1 ? '1 vaste betaling geboekt' : booked + ' vaste betalingen geboekt');
   return booked;
 }
@@ -222,30 +205,49 @@ async function loadState() {
   }
 }
 
-// De app blijft op iPhone dagen open staan: bij een nieuwe dag alles verversen.
+// De app blijft op iPhone dagen open staan, of staat ook in een ander venster open.
+// Bij terugkeer daarom alles opnieuw lezen, behalve als er net iets ingevuld wordt.
 var _bootDay = todayISO();
 async function onVisible() {
-  if (document.visibilityState !== 'visible' || todayISO() === _bootDay) return;
-  var old = _bootDay.split('-').map(Number);
-  _bootDay = todayISO();
-  if (curY === old[0] && curM === old[1] - 1) {
-    curY = new Date().getFullYear(); curM = new Date().getMonth();
+  if (document.visibilityState !== 'visible' || !document.getElementById('moverlay').hidden) return;
+  var today = todayISO();
+  if (today !== _bootDay) {
+    var old = _bootDay.split('-').map(Number);
+    _bootDay = today;
+    if (curY === old[0] && curM === old[1] - 1) {
+      curY = new Date().getFullYear(); curM = new Date().getMonth();
+    }
+    await processRecurring();
   }
-  await processRecurring();
+  await loadState();
   await render();
 }
 
 // ── Boot ────────────────────────────────────────────────────────────────
+function showBootError(e) {
+  console.warn('start mislukt:', e && e.name);
+  document.getElementById('main').innerHTML = '<div class="empty" role="alert"><div class="empty-icon" aria-hidden="true">⚠️</div>' +
+    '<h3>Je gegevens kunnen nu niet geopend worden</h3>' +
+    '<p>Er is niets gewist. Sluit andere vensters van Prospero en probeer opnieuw. Lukt het niet, herstart dan je toestel.</p>' +
+    '<button class="btn-primary" id="boot-retry" type="button">Opnieuw proberen</button></div>';
+  document.getElementById('boot-retry').addEventListener('click', function () { location.reload(); });
+}
+
+var _booted = false; // true zodra er bij het opstarten geen venster meer vanzelf opent
+
 (async function () {
   initTheme();
-  await openDB();
-  await loadState();
-  await processRecurring();
+  try {
+    await openDB();
+    await loadState();
+    await processRecurring();
+    wire();
+    await render();
+  } catch (e) { showBootError(e); initUpdates(); return; }
   try { localStorage.removeItem('prospero_jwt'); } catch (_) {} // restant van de bankkoppeling
-  wire();
   document.addEventListener('visibilitychange', onVisible);
-  await render();
   if (!await checkWhatsNew()) await checkRollover();
+  _booted = true;
   initUpdates();
   // Vraagt de browser om de lokale data niet op te ruimen bij plaatsgebrek
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
