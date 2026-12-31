@@ -56,8 +56,9 @@ De fouten 1 tot 9 zijn eerst aangetoond op 2.0.0 en daarna opnieuw getest op 2.1
 | 17 | Vorige maand pas later aangevuld | Vraag over het overschot kwam nooit meer | Komt alsnog |
 | 18 | Instellingen sluiten tijdens het maken van een back-up | Venster ging weer open | Blijft dicht |
 | 19 | Safari: haperende opslag bij een koude start | App opende niet | Probeert opnieuw, anders uitleg |
+| 20 | Meteen na het openen in een ander veld typen (hersteld in 2.1.1) | Cursor sprong naar het bedrag, tekst kwam in het verkeerde veld | Cursor blijft staan |
 
-Fout 18 en 19 kwamen pas aan het licht door de WebKit-tests op GitHub.
+Fout 18, 19 en 20 kwamen pas aan het licht door de WebKit-tests op GitHub.
 
 ### Geteste wetten (willekeurige gegevens)
 
@@ -97,6 +98,8 @@ Fout 18 en 19 kwamen pas aan het licht door de WebKit-tests op GitHub.
 - **Tijdzones:** Jest slaagde lokaal in 5 tijdzones en op GitHub in 4.
 - **WebKit** kon lokaal niet draaien. Die resultaten komen enkel van GitHub.
 - **Eerste GitHub-run:** 1 test mislukte in Chromium en 2 in WebKit; 2 andere slaagden in WebKit pas bij de herhaling. Oorzaken: fout 18 en 19, en twee testfouten (lettertypes van de oude 2.0.0, en een WebKit-melding bij herladen). Daarna slaagde alles meteen.
+- **Latere run:** scenario C slaagde in WebKit pas bij de herhaling. Uit 480 metingen bleek dat de testrobot soms (1 keer) tikte terwijl het venster nog openschoof. Er was niets opgeslagen en geen saldo was fout. De tests gebruiken nu "minder beweging".
+- **Na de publicatie:** scenario F had in WebKit een herhaling nodig. In 90 herhaalde scenario's mislukten er 4, telkens door fout 20. De app weigerde het lege bedrag of bewaarde een uitgave zonder omschrijving; een saldo was nooit fout.
 
 | Dekking | Regels | Vertakkingen |
 |---|---|---|
@@ -122,7 +125,7 @@ De schermbestanden zitten niet in dit cijfer; de Playwright-tests gebruiken ze w
 | Onderdeel | Reden |
 |---|---|
 | Lezen van back-upschema 1 en 2 | Oude back-ups blijven bruikbaar |
-| Opruimen van caches en de sleutel `prospero_jwt` van vóór 2.0.0 | Toestellen die nog op een oude versie staan |
+| Opruimen van caches van vóór 2.0.0 | Toestellen die nog op een oude versie staan |
 | Databaseversie 2 | Een nieuwe versie is niet nodig en zou terugkeren moeilijker maken |
 
 **De app werkt volledig zelfstandig.** Elke Playwright-test faalt als de app met een andere server praat.
@@ -166,7 +169,9 @@ Er is één workflow: `.github/workflows/ci.yml`. Rechten staan standaard op enk
 | Knop "Import ongedaan maken" opzettelijk stuk | Mislukt in Chromium en WebKit | **Overgeslagen** |
 | Controle van de live site, tegen de huidige 2.0.0 | – | Geslaagd, 16 bestanden |
 
-**Nog niet uitgevoerd:** de echte publicatie van 2.1.0. Die gebeurt pas na de merge.
+**Echte publicatie:** PR #59 is op 31 december 2026 gemerged. Alle tests slaagden, `2.1.0+89e4361` werd gepubliceerd en alle 19 bestanden op de live site klopten.
+
+**Dagelijkse banksync:** de workflow is weg sinds PR #58. De laatste run was op 31 december om 14:51, vlak vóór die merge.
 
 ---
 
@@ -175,9 +180,8 @@ Er is één workflow: `.github/workflows/ci.yml`. Rechten staan standaard op enk
 **Door jou te doen**
 
 1. Een back-up maken in de app vóór de update.
-2. Na de merge proberen op je iPhone: updaten, back-up via het deelmenu en de agendaherinnering. Dat kan geen enkele test hier nabootsen.
+2. Proberen op je iPhone: updaten, back-up via het deelmenu en de agendaherinnering. Dat kan geen enkele test hier nabootsen.
 3. Azure, Neon en Enable Banking opzeggen en de bijbehorende GitHub-secrets verwijderen. Verwijderen is definitief, dus dat is bewust niet voor jou gedaan.
-4. De branches `test/pipeline-groen`, `-saldo` en `-scherm` verwijderen als ze na de merge nog bestaan. De testwijzigingen zijn er al uit.
 
 **Beperkingen**
 

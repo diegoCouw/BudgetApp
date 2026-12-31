@@ -244,7 +244,6 @@ var _booted = false; // true zodra er bij het opstarten geen venster meer vanzel
     wire();
     await render();
   } catch (e) { showBootError(e); initUpdates(); return; }
-  try { localStorage.removeItem('prospero_jwt'); } catch (_) {} // restant van de bankkoppeling
   document.addEventListener('visibilitychange', onVisible);
   if (!await checkWhatsNew()) await checkRollover();
   _booted = true;
