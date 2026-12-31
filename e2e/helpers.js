@@ -20,7 +20,7 @@ class Site {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prospero-e2e-'));
     this.reset();
   }
-  reset() { this.down = false; this.missing = new Set(); this.corrupt = new Set(); this.hang = new Set(); this.requests = []; }
+  reset() { this.down = false; this.missing = new Set(); this.corrupt = new Set(); this.hang = new Set(); this.slow = 0; this.requests = []; }
 
   start() {
     this.server = http.createServer((req, res) => {
@@ -31,8 +31,12 @@ class Site {
       const full = path.join(this.dir, 'dist', file);
       if (this.hang.has(file)) return;
       if (!url.pathname.startsWith('/BudgetApp/') || this.missing.has(file) || !fs.existsSync(full)) { res.writeHead(404); return res.end('404'); }
-      res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' });
-      res.end(this.corrupt.has(file) ? 'kapot(((' : fs.readFileSync(full));
+      const send = () => {
+        res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'max-age=600' });
+        res.end(this.corrupt.has(file) ? 'kapot(((' : fs.readFileSync(full));
+      };
+      // Enkel de downloads van de service worker (?v=) vertragen
+      if (this.slow && url.searchParams.has('v')) setTimeout(send, this.slow); else send();
     });
     return new Promise(r => this.server.listen(0, '127.0.0.1', () => { this.url = `http://localhost:${this.server.address().port}/BudgetApp/`; r(); }));
   }

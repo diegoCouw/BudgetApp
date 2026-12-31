@@ -70,9 +70,11 @@ test('zonder bevestiging blijft alles van de oude versie, ook al staat de nieuwe
 test('heeft de browser de cache opgeruimd, dan herstelt de app zich', async ({ site, device }) => {
   let page = await install(site, device);
   await page.evaluate(async () => { for (const k of await caches.keys()) if (k.startsWith('prospero-app-')) await caches.delete(k); });
+  site.slow = 200; // de app moet ook werken terwijl het herstel nog bezig is
   await page.reload();
-  await expect.poll(() => appCaches(page)).toEqual(['prospero-app-' + V1]);
-  await page.waitForTimeout(500);
+  await page.waitForFunction(() => document.querySelectorAll('.day-btn').length === 7);
+  await expect.poll(() => page.evaluate(async () => !!await (await caches.open('prospero-meta')).match(location.href + '__active-version__'))).toBe(true);
+  expect(await appCaches(page)).toEqual(['prospero-app-' + V1]);
   site.down = true;
   page = await reopen(site, device);
   await expectDataKept(page);

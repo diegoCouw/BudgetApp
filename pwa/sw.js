@@ -23,6 +23,10 @@ async function setActive(active) {
   await (await caches.open(META)).put(POINTER, new Response(JSON.stringify(active)));
 }
 
+async function clearActive() {
+  await (await caches.open(META)).delete(POINTER);
+}
+
 async function deleteOldCaches(keep) {
   const keys = await caches.keys();
   await Promise.all(keys.filter(k => (k.startsWith(PREFIX) || k.startsWith(LEGACY)) && k !== keep)
@@ -121,7 +125,9 @@ self.addEventListener('fetch', e => {
       // Nooit een ontbrekend bestand van het netwerk halen: dat kan al van een nieuwere versie zijn
       return hit || new Response('Niet gevonden', { status: 404 });
     }
-    // De browser heeft de cache opgeruimd: online verder werken en opnieuw installeren
+    // De browser heeft de cache opgeruimd: online verder werken en opnieuw installeren.
+    // De verwijzing moet eerst weg, anders serveren we uit de nieuwe cache terwijl die nog halfvol is.
+    if (active) await clearActive();
     if (req.mode === 'navigate') e.waitUntil(installFirstVersion().catch(() => {}));
     return fetch(req);
   })());
