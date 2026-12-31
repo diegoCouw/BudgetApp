@@ -38,6 +38,10 @@ check(csp && /default-src 'none'/.test(csp[1]) && /script-src 'self';/.test(csp[
 // ── De verwijderde server en bankkoppeling komen niet terug ─────────────────
 check(!files.some(f => /^app\/|\.cs(proj)?$|Dockerfile|deploy-backend|daily-sync/.test(f)), 'Er staat opnieuw backend- of bankcode in de repository');
 
+for (const f of files.filter(f => /^(pwa|\.github)\/.*\.(js|html|ya?ml)$/.test(f))) {
+  check(!/daily-sync|bank\/sync|enablebanking|prospero_jwt|^\s*-?\s*schedule:|cron:/im.test(read(f)), `${f}: bevat opnieuw banksync of een automatische planning`);
+}
+
 // ── Versie en gegevensbestanden ─────────────────────────────────────────────
 const pkg = JSON.parse(read('package.json'));
 const lock = JSON.parse(read('package-lock.json'));
