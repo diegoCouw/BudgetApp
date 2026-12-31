@@ -65,21 +65,64 @@ jobs:
           path: coverage/
           if-no-files-found: ignore
 
+  # ── Updatesysteem testen in echte browsers (Chromium en WebKit = Safari) ───
+  e2e:
+    name: Playwright (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Browser installeren
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Playwright-tests draaien
+        run: npx playwright test --project=${{ matrix.browser }}
+      - name: Rapport bewaren bij fouten
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-${{ matrix.browser }}
+          path: playwright-report/
+          if-no-files-found: ignore
+
+  # ── Build: versie + commit, version.json, precache.json. Faalt zonder changelog ─
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/
+
   # ── Aggregator: vereist door branch protection rule ───────────────────────
   tests:
     name: Tests
-    needs: test
+    needs: [test, e2e, build]
     runs-on: ubuntu-latest
     if: always()
     steps:
       - name: Controleer of alle tests geslaagd zijn
         run: |
-          if [ "${{ needs.test.result }}" != "success" ]; then
-            echo "Een of meer testjobs zijn mislukt"
+          echo "tests: ${{ needs.test.result }}, playwright: ${{ needs.e2e.result }}, build: ${{ needs.build.result }}"
+          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.e2e.result }}" != "success" ] || [ "${{ needs.build.result }}" != "success" ]; then
+            echo "Een of meer jobs zijn mislukt"
             exit 1
           fi
 
-  # ── Deploy productie (main → /) ────────────────────────────────────────────
+  # ── Deploy productie (main → GitHub Pages) ─────────────────────────────────
   deploy-production:
     name: Deploy productie
     needs: tests
@@ -87,50 +130,21 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: deploy-production
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          fetch-depth: 0
+          name: site
+          path: dist
 
-      - name: Detecteer major versie wijziging
-        run: |
-          NEW_MAJOR=$(grep APP_VERSION js/version.js | sed "s/.*'\([0-9]*\)\..*/\1/")
-          OLD_MAJOR=$(git show origin/gh-pages:js/version.js 2>/dev/null \
-            | grep APP_VERSION \
-            | sed "s/.*'\([0-9]*\)\..*/\1/" || echo "$NEW_MAJOR")
-          echo "NEW_MAJOR=$NEW_MAJOR" >> $GITHUB_ENV
-          if [ "$NEW_MAJOR" != "$OLD_MAJOR" ] && git show origin/gh-pages:js/version.js &>/dev/null; then
-            echo "ARCHIVE=true" >> $GITHUB_ENV
-            echo "ARCHIVE_VERSION=$OLD_MAJOR" >> $GITHUB_ENV
-          fi
-
-      - name: Haal huidige productie op voor archief
-        if: env.ARCHIVE == 'true'
-        run: |
-          mkdir /tmp/old-prod
-          cd /tmp/old-prod
-          git init -q
-          git remote add origin https://github.com/${{ github.repository }}.git
-          git fetch origin gh-pages --depth=1 -q
-          git checkout FETCH_HEAD -- . 2>/dev/null || true
-          # Verwijder subdirs die niet gearchiveerd worden
-          rm -rf dev v[0-9]* .git
-
-      - name: Archiveer vorige major versie
-        if: env.ARCHIVE == 'true'
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: /tmp/old-prod
-          destination_dir: v${{ env.ARCHIVE_VERSION }}
-          keep_files: true
-
+      # Vervangt de volledige site: oude bestanden en het archief /v1/ verdwijnen
       - name: Deploy naar productie
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: pwa
-          keep_files: true
+          publish_dir: dist
+          keep_files: false
 
   # ── Verwijder gemergte branches ───────────────────────────────────────────
   cleanup-branches:

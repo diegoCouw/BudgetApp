@@ -1,5 +1,10 @@
 # Azure — setup en beheer
 
+> **Niet meer in gebruik sinds v2.0.0.** De PWA praat niet meer met de backend: alle gegevens staan lokaal.
+> Om op te ruimen: zie [Alles verwijderen](#alles-verwijderen). Verwijder daarna ook het Neon-project,
+> de app op enablebanking.com en de GitHub secrets `AZURE_*`, `BACKEND_URL` en `BACKEND_PASSWORD`.
+> De backend wordt niet meer automatisch gedeployed.
+
 ## Inloggen op Azure CLI
 
 ```powershell

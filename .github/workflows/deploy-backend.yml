@@ -1,11 +1,8 @@
 name: Deploy backend
 
+# Backend is sinds v2.0.0 niet meer in gebruik (manuele invoer, alles lokaal).
+# Enkel nog handmatig te starten.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/backend/**'
-      - '.github/workflows/deploy-backend.yml'
   workflow_dispatch:
 
 jobs:

@@ -116,18 +116,40 @@ function clearAllTxs() {
   });
 }
 
-function bulkAddTxs(records) {
+// ── Alles in één keer (back-up, import, domicilieringen) ─────────────────────
+var DATA_STORES = { transactions: 'txs', categories: 'categories', accounts: 'accounts',
+                    recurring: 'recurring', goals: 'goals' };
+
+async function readAllData() {
+  var out = {};
+  for (var key in DATA_STORES) out[key] = await getAllRecords(DATA_STORES[key]);
+  return out;
+}
+
+// Eén transactie: mislukt er iets, dan blijft de bestaande data volledig staan.
+function replaceAllData(data) {
   return new Promise(function (res, rej) {
-    if (!records.length) { res(); return; }
-    var tx    = _db.transaction('txs', 'readwrite');
-    var store = tx.objectStore('txs');
-    records.forEach(function (r) {
-      var rec = {
-        amount: r.amount, cat: r.cat, date: r.date, ym: r.ym,
-        desc: r.desc || '', ts: r.ts || Date.now(), type: r.type || 'expense',
-      };
-      store.add(rec);
-    });
+    var keys = Object.keys(DATA_STORES);
+    var tx   = _db.transaction(keys.map(function (k) { return DATA_STORES[k]; }), 'readwrite');
+    tx.oncomplete = function () { res(); };
+    tx.onerror    = function (e) { rej(e.target.error); };
+    tx.onabort    = function () { rej(tx.error || new Error('Opslaan afgebroken')); };
+    try {
+      keys.forEach(function (k) {
+        var store = tx.objectStore(DATA_STORES[k]);
+        store.clear();
+        data[k].forEach(function (rec) { store.put(rec); });
+      });
+    } catch (e) { tx.abort(); }
+  });
+}
+
+// Boekingen en "laatst verwerkt" samen opslaan, zodat er nooit dubbel geboekt wordt.
+function bookRecurring(item, txs) {
+  return new Promise(function (res, rej) {
+    var tx = _db.transaction(['txs', 'recurring'], 'readwrite');
+    txs.forEach(function (t) { tx.objectStore('txs').add(t); });
+    tx.objectStore('recurring').put(item);
     tx.oncomplete = function () { res(); };
     tx.onerror    = function (e) { rej(e.target.error); };
   });
@@ -138,6 +160,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     openDB, getAllRecords, addRecord, putRecord, delRecord,
     getTxsByYM, getAllTxs, getTxsByDateRange,
-    addTx, updateTx, delTx, clearAllTxs, bulkAddTxs,
+    addTx, updateTx, delTx, clearAllTxs,
+    readAllData, replaceAllData, bookRecurring,
   };
 }

@@ -1,6 +1,33 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="115" fill="#0D9488"/>
-  <text x="256" y="358" text-anchor="middle"
-        font-family="-apple-system, system-ui, sans-serif"
-        font-weight="700" font-size="300" fill="white">€</text>
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#19C2AE"/><stop offset="1" stop-color="#0B7F76"/></linearGradient></defs>
+  <rect width="512" height="512" rx="115" fill="url(#bg)"/>
+  <g transform="translate(256 256) scale(1.0) translate(-262 -262)">
+    <ellipse cx="256" cy="448" rx="190" ry="14" fill="#07443F" opacity=".35"/>
+    <!-- biljetten -->
+    <g transform="translate(26 -14) rotate(9 236 230)">
+      <rect x="104" y="92" width="264" height="200" rx="18" fill="#8FE3A8"/>
+      <rect x="120" y="108" width="232" height="168" rx="10" fill="none" stroke="#4DBB74" stroke-width="7"/>
+      <circle cx="236" cy="176" r="42" fill="#4DBB74"/><g transform="translate(238 176) scale(0.37)" fill="none" stroke="#EFFFF3" stroke-width="20" stroke-linecap="round">
+      <path d="M46 -43 A60 60 0 1 0 46 43"/><path d="M-78 -19 H20"/><path d="M-78 19 H12"/></g>
+      <circle cx="146" cy="134" r="9" fill="#4DBB74"/><circle cx="326" cy="134" r="9" fill="#4DBB74"/></g><g transform="translate(-14 -6) rotate(-7 236 230)">
+      <rect x="104" y="92" width="264" height="200" rx="18" fill="#B9F2C6"/>
+      <rect x="120" y="108" width="232" height="168" rx="10" fill="none" stroke="#5CC983" stroke-width="7"/>
+      <circle cx="236" cy="176" r="42" fill="#5CC983"/><g transform="translate(238 176) scale(0.37)" fill="none" stroke="#F4FFF6" stroke-width="20" stroke-linecap="round">
+      <path d="M46 -43 A60 60 0 1 0 46 43"/><path d="M-78 -19 H20"/><path d="M-78 19 H12"/></g>
+      <circle cx="146" cy="134" r="9" fill="#5CC983"/><circle cx="326" cy="134" r="9" fill="#5CC983"/></g>
+    <!-- portefeuille -->
+    <rect x="66" y="212" width="372" height="228" rx="40" fill="#4A2F94"/>
+    <rect x="66" y="204" width="372" height="226" rx="40" fill="#6A48C6"/>
+    <path d="M66 262 V244 A40 40 0 0 1 106 204 H398 A40 40 0 0 1 438 244 V262 Z" fill="#7F5EDB"/>
+    <rect x="86" y="224" width="332" height="186" rx="26" fill="none" stroke="#A78EF0" stroke-width="5" stroke-dasharray="15 12" stroke-linecap="round"/>
+    <!-- euromunt -->
+    <circle cx="352" cy="352" r="112" fill="#07443F" opacity=".22"/>
+    <circle cx="352" cy="346" r="108" fill="#C97A06"/>
+    <circle cx="352" cy="336" r="108" fill="#FFC42E"/>
+    <circle cx="352" cy="336" r="86" fill="#FFDC6B" stroke="#EFA414" stroke-width="7"/>
+    <g transform="translate(356 336) scale(0.66)" fill="none" stroke="#A85F00" stroke-width="22" stroke-linecap="round">
+      <path d="M46 -43 A60 60 0 1 0 46 43"/><path d="M-78 -19 H20"/><path d="M-78 19 H12"/></g>
+    <path d="M274 300 A86 86 0 0 1 318 257" fill="none" stroke="#FFF6D2" stroke-width="12" stroke-linecap="round"/>
+  </g>
+  <g fill="#E6FFF9"><path transform="translate(440 92) scale(1.2)" d="M0 -26 Q4 -4 26 0 Q4 4 0 26 Q-4 4 -26 0 Q-4 -4 0 -26Z"/></g>
 </svg>

@@ -10,12 +10,12 @@
 **Lees in deze volgorde — stop zodra je genoeg weet voor de taak:**
 
 1. **Dit bestand** (CLAUDE.md) volledig — bevat architectuur, stack, endpoints, DB-schema, git-workflow en todo-lijst
-2. **`pwa/js/format.js`** — gedeelde helpers en data (categorieën, formatters, WHATS_NEW)
+2. **`pwa/js/format.js`** — gedeelde helpers en data (categorieën, formatters)
 3. **`pwa/js/app.js`** — boot-volgorde en globale state van de PWA
-4. **`app/backend/Program.cs`** — DI, middleware, CORS-configuratie van de backend
-5. **`pwa/js/bank.js`** — bank tab: authenticatie, sync, push notificaties
+4. **`pwa/js/logic.js`** — pure rekenlogica (saldo, domicilieringen, dagstrook, back-up), volledig getest
+5. **`pwa/js/modal.js`** — invoerformulier, dagdetail, instellingen en back-up
 
-**Niet nodig bij PWA-taken:** `app/backend/` — **Niet nodig bij backend-taken:** `pwa/`
+**Niet nodig:** `app/backend/` en `app/frontend/` — beide zijn niet in gebruik
 
 **Verplichte werkwijze (niet-onderhandelbaar):**
 - Nooit direct naar `main` pushen — altijd feature branch → PR
@@ -26,7 +26,9 @@
 
 ## Project in één zin
 
-Prospero is een persoonlijke budget-tracker-app voor één gebruiker (Diego). Kernfunctionaliteit: elke ochtend banktransacties binnenpullen → push-notificatie → transacties categoriseren. Cash-invoer en digitale betalingen zijn secundair.
+Prospero is een persoonlijke budget-tracker-app voor één gebruiker (Diego). Kernfunctionaliteit: elke dag zelf uitgaven ingeven, zien welke dagen nog ontbreken, en budget en saldo opvolgen. Alles staat lokaal op het toestel.
+
+**Sinds v2.0.0 is er geen bankkoppeling meer.** De backend (Azure, Neon, Enable Banking) wordt niet meer gebruikt en niet meer automatisch gedeployed. Alle secties hieronder met "(niet in gebruik)" zijn enkel naslag.
 
 ---
 
@@ -35,7 +37,7 @@ Prospero is een persoonlijke budget-tracker-app voor één gebruiker (Diego). Ke
 | Omgeving | URL |
 |---|---|
 | PWA productie | `https://diegocouw.github.io/BudgetApp/` |
-| Backend API | `https://prospero-api.agreeablecliff-581de768.northeurope.azurecontainerapps.io` |
+| Backend API (niet in gebruik) | `https://prospero-api.agreeablecliff-581de768.northeurope.azurecontainerapps.io` |
 | GitHub repo | `https://github.com/diegoCouw/BudgetApp` |
 
 ---
@@ -46,22 +48,23 @@ Prospero is een persoonlijke budget-tracker-app voor één gebruiker (Diego). Ke
 BudgetApp/
 ├── pwa/                        # Vanilla JS PWA — live op GitHub Pages
 │   ├── index.html
-│   ├── sw.js                   # Service Worker, cache-naam = budget-{APP_VERSION}
+│   ├── sw.js                   # Service worker: serveert enkel de actieve versie
 │   ├── manifest.json
 │   ├── css/app.css
 │   ├── js/
-│   │   ├── version.js          # APP_VERSION — handmatig bijwerken bij release
+│   │   ├── version.js          # Placeholder, wordt bij elke build vervangen
 │   │   ├── format.js           # Helpers: eur(), ymKey(), fmtDay(), esc(), categorieën, _userCats
+│   │   ├── logic.js            # Pure rekenlogica zonder DOM of database
 │   │   ├── db.js               # IndexedDB-wrapper (5 stores: txs, categories, accounts, recurring, goals)
 │   │   ├── render.js           # View-renderers: renderHome(), renderTransacties(), renderStats()
-│   │   ├── modal.js            # Modal + swipe-to-dismiss
-│   │   ├── bank.js             # Bank tab: login, koppelen, sync, categoriseren
+│   │   ├── modal.js            # Invoer, dagdetail, bewerken, instellingen, back-up
+│   │   ├── update.js           # Updates controleren, tonen en installeren
 │   │   └── app.js              # Boot, global state, service worker
 │   └── icons/
 │
 ├── app/
 │   ├── frontend/               # Angular 22 + Capacitor (toekomstige native app — niet actief)
-│   └── backend/                # ASP.NET Core 11 Minimal API
+│   └── backend/                # ASP.NET Core 11 Minimal API (niet in gebruik)
 │       ├── Endpoints/
 │       │   ├── AuthEndpoints.cs      POST /auth/login
 │       │   ├── BankEndpoints.cs      POST /bank/connect, GET /bank/callback, GET /bank/sync
@@ -81,14 +84,17 @@ BudgetApp/
 │       ├── Program.cs                DI, middleware, CORS, JWT, auto-migrate
 │       └── Dockerfile                Multi-stage build, poort 8080
 │
+├── scripts/build.js            # Bouwt pwa/ → dist/ (versie, version.json, precache.json)
+├── e2e/                        # Playwright-tests van het updatesysteem (Chromium + WebKit)
 ├── tests/                      # Jest unit tests voor pwa/js/
 │   ├── format.test.js          # Tests voor format.js
+│   ├── logic.test.js           # Tests voor logic.js
+│   ├── update.test.js          # Tests voor versies, changelog en build
 │   └── db.test.js              # Tests voor db.js (fake-indexeddb)
 │
 ├── .github/workflows/
 │   ├── ci.yml                  # Tests + deploy PWA naar GitHub Pages
-│   ├── deploy-backend.yml      # Docker build + push naar Azure Container Apps
-│   └── daily-sync.yml          # Cron 06:00 UTC: bank sync + push notificatie bij nieuwe txs
+│   └── deploy-backend.yml      # Enkel handmatig: Docker build + push naar Azure
 │
 ├── app/Prospero.slnx           # Visual Studio solution (opent backend project)
 ├── README.md                   # Gebruikersdocumentatie
@@ -115,7 +121,7 @@ BudgetApp/
 
 ---
 
-## Backend endpoints
+## Backend endpoints (niet in gebruik)
 
 | Methode | Pad | Auth | Beschrijving |
 |---|---|---|---|
@@ -135,7 +141,7 @@ BudgetApp/
 
 ---
 
-## Database schema (Neon PostgreSQL)
+## Database schema (Neon PostgreSQL) (niet in gebruik)
 
 ```
 TransactionEntity
@@ -191,7 +197,7 @@ Alle secrets staan uitsluitend als **Azure Container App secrets**. Bij wijzigin
 
 ---
 
-## Enable Banking flow
+## Enable Banking flow (niet in gebruik)
 
 ```
 1. POST /bank/connect  →  EnableBankingService.StartConsentAsync()
@@ -215,56 +221,59 @@ Alle secrets staan uitsluitend als **Azure Container App secrets**. Bij wijzigin
 
 ---
 
-## PWA bank tab (pwa/js/bank.js)
+## PWA — datamodel en afspraken
 
 ```
-BACKEND = 'https://prospero-api.agreeablecliff-581de768.northeurope.azurecontainerapps.io'
+txs         { id, amount, type: expense|income|transfer, cat, date, ym, desc, ts, tags[],
+              fromAccountId?, toAccountId?, auto?, correction? }
+              auto = geboekt door een domiciliering, correction = saldocorrectie
+categories  { id, label, emoji, color, archived? }     cat-id in txs = 'u_' + id
+accounts    { id, name, type: zicht|spaar, startBalance, balanceSet? }
+recurring   { id, amount, type, cat, desc, dayOfMonth, lastProcessedYM }
+goals       { id, label, type: total|category|savings|period, catId, amount, dateFrom, dateTo, active }
 
-Functies:
-- getToken() / setToken() / clearToken()  — JWT in localStorage['prospero_jwt']
-- apiCall(method, path, body)             — authenticated fetch, 401 → clearToken()
-- renderBank()                            — entry: check token → login of main
-- renderBankLogin()                       — login form met wachtwoord-toggle (oog-icoon)
-- doLogin()                               — POST /auth/login, JWT opslaan
-- renderBankMain()                        — koppelen, sync, uitloggen
-- doConnect()                             — POST /bank/connect → redirect naar bank
-- doSync()                                — GET /bank/sync (30 dagen bereik)
-- loadBankTxs()                           — GET /transactions → filter + lijst
-- renderBankCatFilter()                   — horizontale filter-chips per categorie
-- renderBankTxList(search)                — transactielijst, gekleurde badges, paginering
-- openCategoryPicker(txId, labelEl)       — modal met emoji-chips, eigen invoer, wissen
-- setCategory(txId, cat, labelEl)         — PATCH /transactions/{id}/category
-- renderPushSection(container)            — push notificatie knop (aan/uit)
-- subscribePush()                         — POST /push/subscribe na Notification.requestPermission()
-- unsubscribePush()                       — DELETE /push/subscribe + browser unsubscribe
+localStorage: prospero_nospend        { 'YYYY-MM-DD': true }  dagen zonder uitgaven
+              prospero_last_backup, prospero_backup_snooze, prospero_seen_version,
+              prospero_update, prospero_update_later, prospero_update_checked, prospero_just_updated,
+              budget_rollover, budget_notif, budget_theme
 ```
+
+- **Saldo** = `startBalance` + alle transacties t/m vandaag (`calcAccountBalance`). Een maandoverschot zit daar al in: boek het nooit nog eens als inkomst.
+- **Saldo onbekend** (`hasKnownBalance` = false): toon geen saldo en geen waarschuwingen.
+- **Domicilieringen**: `recurringDue` bepaalt wat ontbreekt; `bookRecurring` slaat boeking en `lastProcessedYM` in één transactie op.
+- **Een dag is ingevuld** door een eigen transactie of de markering "niets uitgegeven", niet door een automatische boeking.
+- **Gebruikte categorieën** worden gearchiveerd, nooit verwijderd. Gebruik `getActiveCatList()` voor keuzelijsten.
+- **Back-up** (`schema: 2`): nieuw veld of nieuwe store? Pas ook `normalizeTx`, `parseBackup` en `mergeData` aan, met test.
+- **Bestanden bewaren** loopt via `saveFile()`: deelmenu op iOS, download elders.
+- **Icoon**: `icons/icon.svg` is de bron. iOS gebruikt `icon-180.png`; bij een wijziging alle PNG's opnieuw maken.
 
 ---
 
 ## PWA — Laadvolgorde scripts
 
 ```html
-version.js → format.js → db.js → render.js → modal.js → bank.js → app.js
+version.js → format.js → logic.js → db.js → render.js → modal.js → update.js → app.js
 ```
 
 ---
 
-## PWA — Versioning
+## PWA — Versie en updates
 
-Versie staat in `pwa/js/version.js` (`APP_VERSION`) en `pwa/sw.js` (cache-naam `budget-{versie}`).  
-**Bij elke release handmatig bijwerken in beide bestanden.**
+- **Eén bron:** `version` in `package.json`. De build maakt er `x.y.z+commit` van. Pas `pwa/js/version.js` en `pwa/sw.js` nooit aan voor een release.
+- **Release:** `npm version x.y.z --no-git-tag-version` + blok `## [x.y.z] - JJJJ-MM-DD` in `CHANGELOG.md` met regels in gewone taal. Zonder dat blok faalt de build. Regels onder `### Technisch` ziet de gebruiker niet.
+- **Huidig:** `2.0.0` (nog lokaal: `pwa/` rechtstreeks openen geeft `0.0.0+dev`, zonder service worker en updates)
 
-Huidig: `1.4.0`
-
-| Increment | Wanneer |
-|---|---|
-| `major` | Grote herwerking — archiveert oude versie naar `/vN/` |
-| `minor` | Nieuwe feature |
-| `patch` | Bugfix |
+**Onveranderlijke regels voor `sw.js`** (getest in `e2e/update.spec.js`):
+- Een nieuwe versie wordt nooit actief zonder "Update nu", ook niet na het sluiten van alle vensters.
+- `prospero-meta` bevat de verwijzing `{ version, cache }`. Serveer enkel uit die cache, haal een ontbrekend bestand nooit van het netwerk.
+- `version.json`, `precache.json` en `sw.js` gaan altijd via het netwerk.
+- `skipWaiting` alleen in `applyUpdate`, na een volledig gecontroleerde download. De tekst `'skipWaiting'` dient enkel voor de overstap vanaf versies vóór 2.0.0.
+- De browser kan een gewijzigde `sw.js` zelf activeren. Oude en nieuwe `sw.js` moeten dus dezelfde verwijzing begrijpen: verander dat formaat niet.
+- `addRoutes(... 'fetch-event')` voorkomt dat Chromium `index.html` naast de service worker om ophaalt. Laat dat staan.
 
 ---
 
-## CORS — toegestane origins
+## CORS — toegestane origins (niet in gebruik)
 
 Geconfigureerd in `Program.cs`, policy `"frontend"`:
 - `https://diegocouw.github.io` (PWA GitHub Pages)
@@ -309,12 +318,12 @@ gh pr create --title "feat: omschrijving" --body $body --base main
 
 ### ci.yml (GitHub Actions)
 - Triggert op push naar `main` en PR naar `main`
-- Tests: `npm ci` → `npm test`
-- Deploy PWA: bij push naar `main` → `/BudgetApp/` (productie)
+- Unit tests, backend-tests, Playwright (Chromium en WebKit) en de build moeten slagen vóór de publicatie
+- Deploy PWA: bij push naar `main` → `dist/` vervangt de volledige branch `gh-pages`. Er is geen archief `/vN/` meer: een oude service worker op hetzelfde adres kon caches van de actieve versie wissen
 - Na succesvolle deploy: `cleanup-branches` job verwijdert alle gemergte branches automatisch
 
 ### deploy-backend.yml (GitHub Actions)
-- Triggert op push naar `main` als `app/backend/**` gewijzigd is
+- Enkel handmatig te starten (`workflow_dispatch`) sinds v2.0.0
 - Stappen: Docker build → push naar ghcr.io → `az containerapp update`
 - Na deploy:
   1. Retry loop wacht tot container bereikbaar is (max 60s)
@@ -326,20 +335,22 @@ gh pr create --title "feat: omschrijving" --body $body --base main
 
 ## Tests
 
-89 unit tests voor de PWA-logica (Jest + fake-indexeddb) + 61 backend tests (xUnit + WebApplicationFactory).
+109 unit tests voor de PWA-logica (Jest + fake-indexeddb) + 61 backend tests (xUnit + WebApplicationFactory).
 
 ```bash
 cd BudgetApp   # root van de repo
 npm install    # eenmalig
 npm test       # alle PWA tests
 npm run coverage
+npm run build       # → dist/
+npm run test:e2e    # eerst eenmalig: npx playwright install chromium webkit
 
 # Backend tests
 dotnet test app/backend.Tests/Prospero.Api.Tests.csproj -v minimal
 dotnet test app/backend.Tests/Prospero.Api.Tests.csproj /p:CollectCoverage=true  # met coverage check (threshold 75%)
 ```
 
-PWA coverage: `pwa/js/format.js` en `pwa/js/db.js`.  
+PWA coverage: `pwa/js/format.js`, `pwa/js/logic.js` en `pwa/js/db.js`.  
 Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations, gegenereerde bestanden en `EnableBankingService.cs`.
 
 ---
@@ -359,22 +370,16 @@ Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations, g
 *(geen open PRs)*
 
 ### Te doen — geprioriteerd
-1. **Service health warnings** — in-app waarschuwing als bank consent vervalt, secrets oud zijn
+1. **Azure, Neon, Enable Banking en GitHub secrets opruimen** — zie AZURE.md; daarna `app/backend/` en de backend-tests in ci.yml verwijderen
 2. **Maandoverzicht** — per categorie uitklappen + totaalsom, maaltijdcheques apart
-4. **Maandrapport** — einde maand overzicht: top 3 uitgaven, gespaarde bedrag, vergelijking vorige maand
-5. **Transactie opsplitsen** — één transactie onder meerdere categorieën
-6. **Digitale transacties wissen** — clear DB voor geselecteerde rekeningen met bevestigingsdialoog
-7. **Code coverage ~100%** — unit tests voor alle backend endpoints en services
-8. **PWA migreren naar TypeScript**
-9. **Bank API koppeling productie** — echte BNP Fortis app aanmaken op enablebanking.com
-10. **Pluxee publieke API onderzoeken** — maaltijdcheques rekening
-11. **Backup knop** — exporteer data naar iPhone Bestanden-app
-12. **Cash betalingen manueel invoeren**
-13. **Frontend migratie naar Angular**
-14. **Redesign van de app**
-15. **Onderhoudswaarschuwingen in app** — in-app melding als packages, Node.js of .NET updates beschikbaar zijn; laagste prioriteit
+3. **Maandrapport** — einde maand overzicht: top 3 uitgaven, gespaarde bedrag, vergelijking vorige maand
+4. **Overschrijving bewerken** — kan nu enkel verwijderd en opnieuw ingegeven worden
+5. **PWA migreren naar TypeScript**
+6. **Beslissen over Angular-frontend** (`app/frontend/`) — enkel een lege basis, niet in gebruik
 
 ### Afgerond
+- ✅ Manuele dagelijkse invoer als kern, bankkoppeling verwijderd, volledige back-up, nieuw icoon (v2.0.0)
+- ✅ Updatesysteem met bevestiging, hashcontrole en changelog in de app (v2.0.0)
 - ✅ Neon PostgreSQL tabellen aanmaken (EF Core migrations, key-value connection string)
 - ✅ Transacties opslaan in database via backend
 - ✅ Enable Banking koppeling (sandbox BBVA)
@@ -383,9 +388,7 @@ Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations, g
 - ✅ Transacties categoriseren (emoji, kleuren, filterbar, eigen categorie)
 - ✅ CORS toegang GitHub Pages
 - ✅ Visual Studio solution file (Prospero.slnx)
-- ✅ Bank koppeling afmelden — `DELETE /bank/session`, inline twee-stap bevestiging in PWA (v1.3.0)
 - ✅ DB migration check — `/health/db` endpoint controleert connectie + pending migrations
-- ✅ Documentatie map — 8 gidsen in `docs/`, `.claude/skills/update-docs.md`
 - ✅ Deploy flow vereenvoudigd — enkel main, geen develop meer, health checks na deploy
 - ✅ Branch cleanup — auto-delete na merge (GitHub instelling + ci.yml cleanup-job)
 - ✅ Error handling & logging — try-catch op alle endpoints, Serilog gestructureerde logging (PR #52)
@@ -393,11 +396,10 @@ Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations, g
 - ✅ Code coverage threshold — PR faalt als backend line coverage < 75% (coverlet.msbuild)
 - ✅ Dagelijkse automatische bank sync — GitHub Actions cron 06:00 UTC (PR #53)
 - ✅ Push notificaties — Web Push VAPID via Lib.Net.Http.WebPush, PWA bank tab knop (v1.3.0)
-- ✅ What's new scherm — modal bij app-update, versievergelijking in localStorage (v1.4.0)
 
 ---
 
-## Azure — infrastructuur
+## Azure — infrastructuur (niet in gebruik)
 
 ### Rol in het project
 Azure Container Apps host de **ASP.NET Core backend**. De backend is de brug tussen de PWA en de bank API + database. Zonder backend werkt de bank tab niet.
@@ -493,7 +495,7 @@ Na proefperiode (€200 / 30 dagen) blijven gratis limieten actief. Azure schake
 
 ---
 
-## Neon PostgreSQL — database
+## Neon PostgreSQL — database (niet in gebruik)
 
 ### Rol in het project
 Neon slaat alle **bankgegevens** op die de backend verwerkt: gesyncte transacties en bank-sessie-informatie. De PWA-data (budgetten, categorieën, etc.) staat **lokaal** in IndexedDB op het apparaat.
@@ -548,6 +550,12 @@ Bij elke deploy voert de backend automatisch `db.Database.Migrate()` uit. Nieuwe
 ---
 
 ## Bekende beperkingen / gotchas
+
+- **Gegevens staan op één toestel**: app van het beginscherm verwijderen kan alles wissen — eerst een back-up
+- **Geen push zonder backend**: de dagelijkse herinnering loopt via een agendabestand; budgetmeldingen verschijnen enkel als de app open is
+- **iOS-meldingen** werken enkel via `notify()` (service worker), niet via `new Notification()`
+
+Backend (niet in gebruik):
 
 - **BankSessionStore is database-backed**: sessie blijft bestaan na container-herstart (opgeslagen in BankSessions tabel)
 - **BBVA sandbox 422**: geeft 422 bij datumbereiken > ~60 dagen — afgehandeld door fout te loggen en lege lijst terug te geven

@@ -2,9 +2,9 @@
 
 [![CI / Deploy](https://github.com/diegoCouw/BudgetApp/actions/workflows/ci.yml/badge.svg)](https://github.com/diegoCouw/BudgetApp/actions/workflows/ci.yml)
 
-Persoonlijke budget- en spaartrackerapp voor één gebruiker. Lokale data op het apparaat (IndexedDB), bankintegratie via een cloud-backend (Azure + Neon PostgreSQL).
+Persoonlijke budget- en spaartrackerapp voor één gebruiker. Alle gegevens staan lokaal op het apparaat (IndexedDB), zonder account of server.
 
-**Kernfunctionaliteit:** dagelijkse bank pull → push notificatie → transacties categoriseren.
+**Kernfunctionaliteit:** elke dag zelf je uitgaven ingeven → zien welke dagen nog ontbreken → budget en saldo opvolgen.
 
 **Productie (PWA):** [https://diegocouw.github.io/BudgetApp/](https://diegocouw.github.io/BudgetApp/)
 
@@ -16,23 +16,24 @@ Persoonlijke budget- en spaartrackerapp voor één gebruiker. Lokale data op het
 BudgetApp/
 ├── pwa/                        # Vanilla JS PWA — live op GitHub Pages
 │   ├── index.html
-│   ├── sw.js                   # Service Worker, cache-naam = budget-{APP_VERSION}
+│   ├── sw.js                   # Service worker: serveert enkel de actieve versie
 │   ├── manifest.json
 │   ├── css/app.css
 │   ├── js/
-│   │   ├── version.js          # APP_VERSION — handmatig bijwerken bij release (semver)
+│   │   ├── version.js          # Wordt bij elke build vervangen
 │   │   ├── format.js           # Helpers: eur(), ymKey(), fmtDay(), esc(), categorieën
+│   │   ├── logic.js            # Pure rekenlogica: saldo, domicilieringen, dagstrook, back-up
 │   │   ├── db.js               # IndexedDB-wrapper (5 stores)
 │   │   ├── render.js           # View-renderers (home, transacties, statistieken)
-│   │   ├── modal.js            # Modal + swipe-to-dismiss
-│   │   ├── bank.js             # Bank tab: login, koppelen, sync, categoriseren
+│   │   ├── modal.js            # Invoer, dagdetail, bewerken, instellingen, back-up
+│   │   ├── update.js           # Updates controleren, tonen en installeren
 │   │   └── app.js              # Boot, global state, service worker
 │   └── icons/
 │
 ├── app/
 │   ├── frontend/               # Angular 22 + Capacitor (toekomstige native app — niet actief)
 │   │
-│   └── backend/                # ASP.NET Core 11 Minimal API
+│   └── backend/                # ASP.NET Core 11 Minimal API — niet meer in gebruik sinds v2.0.0
 │       ├── Endpoints/
 │       │   ├── AuthEndpoints.cs    POST /auth/login
 │       │   ├── BankEndpoints.cs    POST /bank/connect, GET /bank/callback,
@@ -53,15 +54,18 @@ BudgetApp/
 │       ├── Program.cs                 DI, CORS, JWT, auto-migrate
 │       └── Dockerfile                 Multi-stage build, poort 8080
 │
+├── scripts/build.js            # Bouwt pwa/ → dist/ met versie, version.json en precache.json
+├── e2e/                        # Playwright-tests van het updatesysteem
 ├── tests/                      # Jest unit tests voor pwa/js/
 │   ├── format.test.js
+│   ├── logic.test.js
+│   ├── update.test.js
 │   └── db.test.js
 │
 ├── app/Prospero.slnx           # Visual Studio solution
 └── .github/workflows/
     ├── ci.yml                  # Tests + deploy PWA naar GitHub Pages
-    ├── deploy-backend.yml      # Docker build + deploy naar Azure Container Apps
-    └── daily-sync.yml          # Cron 06:00 UTC: bank sync + push notificatie
+    └── deploy-backend.yml      # Enkel handmatig: Docker build + deploy naar Azure
 ```
 
 ---
@@ -73,6 +77,16 @@ BudgetApp/
 3. Kies **"Voeg toe aan beginscherm"**
 4. App opent voortaan als standalone app zonder adresbalk
 
+> **Opgelet:** verwijder je de app van je beginscherm, dan kunnen je gegevens mee verdwijnen.
+> Maak altijd eerst een back-up via Instellingen → Back-up maken.
+
+---
+
+## Back-up
+
+Instellingen → **Back-up maken** bewaart alles in één JSON-bestand (op iPhone via het deelmenu → "Bewaar in Bestanden").
+**Back-up terugzetten** laat je kiezen tussen samenvoegen (zonder dubbels) en alles vervangen.
+
 ---
 
 ## Omgevingen
@@ -80,59 +94,19 @@ BudgetApp/
 | Branch | URL | Doel |
 |---|---|---|
 | `main` | `/BudgetApp/` | Productie — dagelijks gebruik |
-| `main` (major) | `/BudgetApp/vN/` | Archief van vorige major versies |
 
-Bij push naar `main` deployt de CI automatisch naar productie.  
-Bij een major versie-bump archiveert de CI de huidige productie naar `/vN/`.
+Bij push naar `main` test, bouwt en publiceert de CI automatisch naar de branch `gh-pages`.
 
 > **Deploy flow:** feature branch → PR naar `main` → merge → automatische deploy.
 
 ---
 
-## Backend
+## Backend (niet meer in gebruik)
 
-De ASP.NET Core backend draait op **Azure Container Apps** (North Europe — Dublin).  
-Zie [AZURE.md](AZURE.md) voor de volledige setup, secrets-beheer en kostenoverzicht.
-
-**Backend URL:** `https://prospero-api.agreeablecliff-581de768.northeurope.azurecontainerapps.io`
-
-| Endpoint | Auth | Beschrijving |
-|---|---|---|
-| `GET /health` | Nee | Health check + versie |
-| `GET /health/db` | Nee | DB-connectie + migraties check (CI/CD pipeline) |
-| `POST /auth/login` | Nee | Wachtwoord → JWT token (60 min) |
-| `POST /bank/connect` | JWT | Start Enable Banking consent flow → redirect-URL naar bank |
-| `GET /bank/callback` | Nee | Ontvangt OAuth2 code → wisselt in voor session, slaat accounts op |
-| `GET /bank/sync` | JWT | Haalt nieuwe transacties op (params: `from`, `to` als `yyyy-MM-dd`) |
-| `GET /transactions` | JWT | Geeft opgeslagen transacties terug (filter: `from`, `to`, `category`) |
-| `PATCH /transactions/{id}/category` | JWT | Stelt categorie in op een transactie |
-| `POST /push/subscribe` | JWT | Slaat Web Push subscription op |
-| `DELETE /push/subscribe` | JWT | Verwijdert Web Push subscription |
-| `POST /push/notify` | JWT | Stuurt push notificatie naar alle subscribers |
-
-Alle secrets staan uitsluitend als **Azure Container App secrets** — nooit in code of git.  
-De container schaalt naar nul bij inactiviteit (geen kosten). Cold start: ~3 seconden.
-
----
-
-## Database
-
-Bankgegevens worden opgeslagen in **Neon.tech** (gratis forever tier, PostgreSQL, EU Central — Frankfurt).  
-PWA-data (budgetten, categorieën, etc.) staat **lokaal** op het apparaat in IndexedDB.
-
-| Tabel | Beschrijving |
-|---|---|
-| `Transactions` | Bankbetalingen — id, bedrag, datum, omschrijving, categorie |
-| `BankSessions` | Enable Banking OAuth2 sessie — geldig 90 dagen |
-| `PushSubscriptions` | Web Push subscriptions — endpoint + VAPID keys van de browser |
-
-De database wordt automatisch gemigreerd bij elke deploy (`db.Database.Migrate()`).  
-Verbinding via **directe Neon endpoint** (zonder `-pooler`) — de pooler blokkeert EF Core DDL statements.
-
-Connection string formaat (Npgsql key-value — NIET URI-formaat):
-```
-Host=...;Database=neondb;Username=neondb_owner;Password=...;SSL Mode=Require
-```
+Tot v1.4 haalde een ASP.NET Core backend op Azure banktransacties op via Enable Banking en bewaarde die in Neon PostgreSQL.
+Sinds v2.0.0 gebruikt de app die niet meer. De code staat nog in `app/backend/` voor het geval synchronisatie tussen toestellen
+ooit nodig is; daarvoor ontbreken nog endpoints om transacties toe te voegen, te wijzigen en te verwijderen.
+Zie [AZURE.md](AZURE.md) voor beheer en opruimen.
 
 ---
 
@@ -151,7 +125,7 @@ git push origin feat/mijn-feature
 gh pr create --title "feat: omschrijving" --base main
 
 # CI draait tests → goedkeuren → merge
-# Automatisch: deploy PWA + backend (als app/backend/ gewijzigd is)
+# Automatisch: deploy PWA
 # Automatisch: branch verwijderd na merge
 ```
 
@@ -159,23 +133,32 @@ gh pr create --title "feat: omschrijving" --base main
 
 ---
 
-## Versienummering
+## Een nieuwe versie publiceren
 
-Semantische versioning: `major.minor.patch` in [pwa/js/version.js](pwa/js/version.js) en [pwa/sw.js](pwa/sw.js).
+1. Verhoog de versie: `npm version 2.1.0 --no-git-tag-version` (past `package.json` en `package-lock.json` aan).
+2. Zet bovenaan `CHANGELOG.md`:
+   ```
+   ## [2.1.0] - 2027-01-10
+
+   - Wat er verandert, in gewone taal.
+   ```
+3. Commit op een branch, open een PR en merge naar `main`.
+
+De CI voegt de commit toe (`2.1.0+abc1234`), test in Chromium en WebKit en publiceert. Ontbreekt de versie in de changelog, dan mislukt de build.
+Laat je het nummer gelijk, dan toont de app "Kleine verbeteringen achter de schermen".
+Een fout terugdraaien? Zet de oude code terug, maar geef een hoger nummer.
 
 | Increment | Wanneer |
 |---|---|
-| `major` | Grote herwerking (bijv. backend-migratie) — archiveert oude versie naar `/vN/` |
+| `major` | Grote herwerking |
 | `minor` | Nieuwe feature |
 | `patch` | Bugfix |
-
-Handmatig bijwerken bij elke release via PR.
 
 ---
 
 ## Tests
 
-76 unit tests voor de PWA-logica (Jest + fake-indexeddb) + 61 backend tests (xUnit + WebApplicationFactory).
+109 unit tests voor de PWA-logica (Jest + fake-indexeddb) + 61 backend tests (xUnit + WebApplicationFactory).
 
 ```bash
 cd BudgetApp          # root van de repo
@@ -183,12 +166,16 @@ npm install           # eenmalig
 npm test              # alle PWA tests
 npm run coverage      # met coverage-rapport
 
+# Updatesysteem in echte browsers
+npx playwright install chromium webkit   # eenmalig
+npm run test:e2e
+
 # Backend tests
 dotnet test app/backend.Tests/Prospero.Api.Tests.csproj -v minimal
 dotnet test app/backend.Tests/Prospero.Api.Tests.csproj /p:CollectCoverage=true  # met coverage check (threshold 75%)
 ```
 
-PWA coverage: `pwa/js/format.js` en `pwa/js/db.js`.  
+PWA coverage: `pwa/js/format.js`, `pwa/js/logic.js` en `pwa/js/db.js`.  
 Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations en gegenereerde bestanden.
 
 ---
@@ -200,12 +187,10 @@ Backend coverage: alle endpoints en services, uitgezonderd EF Core migrations en
 ```js
 var curY          // Huidig geselecteerd jaar (Number)
 var curM          // Huidig geselecteerde maand, 0-gebaseerd (Number)
-var activeV       // Actieve view: 'home' | 'transacties' | 'statistieken' | 'bank'
-var swReg         // ServiceWorkerRegistration object
-var updateWaiting // true als er een wachtende SW-update is
+var activeV       // Actieve view: 'home' | 'transacties' | 'statistieken'
 ```
 
-Script-laadvolgorde: `version.js → format.js → db.js → render.js → modal.js → bank.js → app.js`
+Script-laadvolgorde: `version.js → format.js → logic.js → db.js → render.js → modal.js → update.js → app.js`
 
 ### IndexedDB (pwa/js/db.js)
 
@@ -221,52 +206,25 @@ Database: `budget_v1` (versie 2), 5 stores:
 
 ### Service Worker & Updates
 
-Cache-naam bevat de versie (`budget-1.2.0`) zodat bij een nieuwe versie de oude cache automatisch verdwijnt.
+Een nieuwe versie wordt nooit vanzelf actief.
 
-Update-flow:
-1. Instellingen → "Controleren op updates" → `swReg.update()`
-2. Nieuwe versie gevonden → `updateWaiting = true`
-3. Tweede tik → `skipWaiting` → pagina herlaadt
+1. De app haalt `version.json` op bij het openen, bij nieuw internet en bij terugkeer na meer dan 3 uur. Of via Instellingen → "Controleer op updates".
+2. Is de versie anders, dan toont ze de wijzigingen met "Update nu" en "Later". Tijdens het invoeren wacht het venster tot je klaar bent.
+3. Bij "Update nu" downloadt de service worker elk bestand in een nieuwe cache en controleert de SHA-256.
+4. Klopt alles, dan zet hij de verwijzing naar de actieve versie om, ruimt de oude cache op en herlaadt de app. Klopt er iets niet, dan blijft de oude versie werken.
 
 ---
 
 ## Beveiliging
 
-### Secrets
-| Waar | Wat | Hoe beveiligd |
-|---|---|---|
-| Azure Container App | JWT signing key | Azure secret — nooit in code of git |
-| Azure Container App | Wachtwoord hash (SHA-256) | Azure secret — nooit in code of git |
-| Azure Container App | Enable Banking private key (RSA, base64) | Azure secret — nooit in code of git |
-| Azure Container App | Enable Banking application ID | Azure secret — nooit in code of git |
-| Azure Container App | Neon PostgreSQL connection string | Azure secret — nooit in code of git |
-| GitHub Actions | Azure credentials (Service Principal) | GitHub Secret |
-| GitHub Actions | Backend URL | GitHub Secret |
-
-- `appsettings.Production.json` en `appsettings.Local.json` staan in `.gitignore`
-- Geen enkel secret zit in de git-history
-
-### Authenticatie backend
-- Wachtwoord wordt vergeleken als SHA-256 hash met `FixedTimeEquals` (timing-safe)
-- Succesvolle login geeft een kortlevend JWT-token (60 minuten, HS256)
-- Bank API-calls verlopen altijd server-side — credentials komen nooit in de PWA terecht
-
-### Azure toegang
-- Service Principal `prospero-github` heeft enkel **Contributor** rechten op `prospero-rg`
-- Geen toegang tot andere resource groups of subscriptions
-- Budget alert op €1 met e-mailnotificatie
-
-### PWA
 - Alle data staat lokaal op het apparaat (IndexedDB) — geen account, geen cloud-sync
 - Service Worker serveert de app offline vanuit cache
+- Een back-upbestand is niet versleuteld: bewaar het op een plek die je vertrouwt
 
 ---
 
 ## Problemen oplossen
 
 **App toont oude versie:**  
-Instellingen → "Controleren op updates" → herladen.  
-Of: Safari → Instellingen → Geavanceerd → Websitedata → verwijder data voor deze site.
-
-**Backend niet bereikbaar:**  
-De backend schaalt naar nul bij inactiviteit. De eerste aanroep na een stilteperiode duurt ~3 seconden (cold start). Dit is normaal.
+Dat is normaal tot je op "Update nu" tikt. Instellingen → "Controleer op updates".  
+Wis geen websitedata in Safari zonder back-up: daar staan ook je uitgaven in.

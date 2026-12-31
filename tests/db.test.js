@@ -72,20 +72,6 @@ test('clearAllTxs wist alle transacties', async () => {
   expect(await db.getAllTxs()).toHaveLength(0);
 });
 
-test('bulkAddTxs voegt meerdere records toe', async () => {
-  const records = [
-    { amount: 10, cat: 'overig', date: '2026-11-01', ym: '2026-11', desc: '', ts: 1, type: 'expense' },
-    { amount: 20, cat: 'overig', date: '2026-11-02', ym: '2026-11', desc: '', ts: 2, type: 'expense' },
-    { amount: 30, cat: 'overig', date: '2026-11-03', ym: '2026-11', desc: '', ts: 3, type: 'expense' },
-  ];
-  await db.bulkAddTxs(records);
-  expect(await db.getAllTxs()).toHaveLength(3);
-});
-
-test('bulkAddTxs met lege array gooit geen fout', async () => {
-  await expect(db.bulkAddTxs([])).resolves.toBeUndefined();
-});
-
 test('getTxsByDateRange filtert op datumbereik', async () => {
   await db.addTx({ amount: 10, cat: 'overig', date: '2026-11-05', ym: '2026-11', desc: '', ts: Date.now(), type: 'expense' });
   await db.addTx({ amount: 20, cat: 'overig', date: '2026-11-15', ym: '2026-11', desc: '', ts: Date.now(), type: 'expense' });
@@ -221,26 +207,6 @@ test('getTxsByDateRange met één dag bereik', async () => {
   expect(result[0].amount).toBe(42);
 });
 
-test('bulkAddTxs behoudt type van elk record', async () => {
-  await db.bulkAddTxs([
-    { amount: 100, cat: 'inkomst', date: '2026-11-01', ym: '2026-11', desc: 'Loon', ts: 1, type: 'income' },
-    { amount: 50,  cat: 'overig',  date: '2026-11-02', ym: '2026-11', desc: '',     ts: 2, type: 'expense' },
-  ]);
-  const txs = await db.getAllTxs();
-  const income  = txs.find(t => t.desc === 'Loon');
-  const expense = txs.find(t => t.desc === '');
-  expect(income.type).toBe('income');
-  expect(expense.type).toBe('expense');
-});
-
-test('bulkAddTxs valt terug op type expense als type ontbreekt', async () => {
-  await db.bulkAddTxs([
-    { amount: 15, cat: 'overig', date: '2026-11-01', ym: '2026-11', desc: 'test', ts: 1 },
-  ]);
-  const txs = await db.getAllTxs();
-  expect(txs[0].type).toBe('expense');
-});
-
 // ── Generieke CRUD — extra gevallen ─────────────────────────────────────────
 
 test('getAllRecords geeft lege array als store leeg is', async () => {
@@ -295,4 +261,33 @@ test('addRecord geeft numeriek id terug', async () => {
   const id = await db.addRecord('accounts', { name: 'Test', type: 'spaar', startBalance: 100 });
   expect(typeof id).toBe('number');
   expect(id).toBeGreaterThan(0);
+});
+
+// ── Alles in één keer ────────────────────────────────────────────────────────
+
+test('replaceAllData en readAllData bewaren ids en alle velden', async () => {
+  await db.addTx({ amount: 1, cat: 'overig', date: '2026-11-01', ym: '2026-11', desc: 'weg', ts: 1, type: 'expense' });
+  const data = {
+    transactions: [{ id: 7, amount: 5, cat: 'transfer', date: '2026-11-02', ym: '2026-11', desc: '', ts: 2, type: 'transfer', tags: ['x'], fromAccountId: 3, toAccountId: 4 }],
+    categories: [{ id: 2, label: 'Sport', emoji: '⚽', color: '#22C55E' }],
+    accounts: [{ id: 3, name: 'Zicht', type: 'zicht', startBalance: 10 }, { id: 4, name: 'Spaar', type: 'spaar', startBalance: 0 }],
+    recurring: [], goals: [{ id: 9, label: 'B', type: 'total', amount: 100, active: true }],
+  };
+  await db.replaceAllData(data);
+  expect(await db.readAllData()).toEqual(data);
+});
+
+test('replaceAllData laat bestaande data staan als een record ongeldig is', async () => {
+  await db.addTx({ amount: 1, cat: 'overig', date: '2026-11-01', ym: '2026-11', desc: 'blijft', ts: 1, type: 'expense' });
+  const bad = { transactions: [{ id: {}, amount: 5 }], categories: [], accounts: [], recurring: [], goals: [] };
+  await expect(db.replaceAllData(bad)).rejects.toBeDefined();
+  expect((await db.getAllTxs())[0].desc).toBe('blijft');
+});
+
+test('bookRecurring boekt en werkt de domiciliering samen bij', async () => {
+  const id = await db.addRecord('recurring', { amount: 9, cat: 'wonen', desc: 'Huur', dayOfMonth: 1, lastProcessedYM: null });
+  await db.bookRecurring({ id, amount: 9, cat: 'wonen', desc: 'Huur', dayOfMonth: 1, lastProcessedYM: '2026-11' },
+    [{ amount: 9, cat: 'wonen', date: '2026-11-01', ym: '2026-11', type: 'expense' }]);
+  expect(await db.getAllTxs()).toHaveLength(1);
+  expect((await db.getAllRecords('recurring'))[0].lastProcessedYM).toBe('2026-11');
 });

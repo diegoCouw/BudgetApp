@@ -1,6 +1,32 @@
 # Changelog
 
-Alle wijzigingen per versie of feature, nieuwste bovenaan.
+Alle wijzigingen per versie, nieuwste bovenaan.
+
+Elke versie begint met `## [x.y.z] - JJJJ-MM-DD`, gevolgd door regels in gewone taal. De app toont die regels in het updatevenster.
+Regels onder `### Technisch` ziet de gebruiker niet. Ontbreekt de huidige versie hier, dan mislukt de build.
+
+---
+
+## [2.0.0] - 2026-12-31
+
+- Je geeft je uitgaven nu zelf in. De bankkoppeling is verwijderd.
+- Op het overzicht zie je wat je vandaag uitgaf en welke dagen je nog moet invullen.
+- Sneller invoeren: tik op een vaak gebruikte uitgave of kies "Opslaan en volgende".
+- Vul je echte banksaldo in en zie meteen of er iets ontbreekt.
+- De back-up bevat nu alles, ook budgetten, categorieën, rekeningen en domicilieringen.
+- Je kunt een dagelijkse herinnering in je agenda zetten.
+- Doelstellingen, categorieën, rekeningen en domicilieringen kun je nu bewerken.
+- Vaste betalingen op dag 29, 30 of 31 worden niet meer overgeslagen.
+- Een maandoverschot telt niet meer dubbel mee in je saldo.
+- Updates installeer je voortaan zelf, met een overzicht van wat er verandert.
+- Een nieuw icoon.
+
+### Technisch
+- Eigen service worker met verwijzing naar de actieve versie en controle van elk bestand (SHA-256).
+- Versie komt uit `package.json`; `scripts/build.js` maakt `version.json` en `precache.json`.
+- Playwright-tests in Chromium en WebKit vóór elke publicatie.
+- Verwijderd: `bank.js`, `daily-sync.yml`, Web Push en het archief `/v1/`. `deploy-backend.yml` start enkel nog handmatig.
+- Opgelost: import verloor tags en rekeningen van overschrijvingen; dubbel tikken op "Opslaan" boekte twee keer; budgetmelding keek naar de bekeken maand; overschreden budget kleurde niet rood; uitgaven van een verwijderde categorie verdwenen uit de verdeling.
 
 ---
 
@@ -73,7 +99,7 @@ Alle wijzigingen per versie of feature, nieuwste bovenaan.
 
 ---
 
-## [1.1.0] — 24/11/2026
+## [1.1.0] - 2026-11-24
 
 ### ✨ Nieuw
 - **Swipe-to-dismiss** — modals sluiten bij omlaag swipen (alleen als sheet scrollTop === 0)

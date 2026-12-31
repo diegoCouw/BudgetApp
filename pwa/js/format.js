@@ -16,11 +16,16 @@ var CMAP = (function () {
 })();
 
 // User-defined categories, loaded from IndexedDB at startup by app.js
-// Each entry: { id: 'u_N', dbId: N, label, emoji, color }
+// Each entry: { id: 'u_N', dbId: N, label, emoji, color, archived }
 var _userCats = [];
 
 function getCatList() {
   return CATS.concat(_userCats);
+}
+
+// Voor keuzelijsten: gearchiveerde categorieën blijven enkel zichtbaar in oude transacties
+function getActiveCatList() {
+  return getCatList().filter(function (c) { return !c.archived; });
 }
 
 function getCatMap() {
@@ -31,6 +36,20 @@ function getCatMap() {
 
 function catById(id) {
   return getCatMap()[id] || CMAP['overig'];
+}
+
+// Totaal per categorie, grootste eerst. Onbekende categorieën tellen mee bij Overig,
+// zodat de verdeling altijd optelt tot het totaal.
+function totalsByCat(expenses) {
+  var m = {};
+  expenses.forEach(function (t) {
+    var id = catById(t.cat).id;
+    m[id] = (m[id] || 0) + t.amount;
+  });
+  return getCatList()
+    .filter(function (c) { return m[c.id]; })
+    .map(function (c) { return Object.assign({}, c, { amount: m[c.id] }); })
+    .sort(function (a, b) { return b.amount - a.amount; });
 }
 
 // Fixed palette for user category colors
@@ -76,34 +95,9 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
-// ── What's New data ───────────────────────────────────────────────────────────
-var WHATS_NEW = {
-  '1.4.0': [
-    { emoji: '🔔', text: 'Dagelijkse push notificaties bij nieuwe banktransacties' },
-    { emoji: '🔄', text: 'Automatische dagelijkse bank sync om 06:00' },
-  ],
-};
-
-function getWhatsNew(version) {
-  return WHATS_NEW[version] || null;
-}
-
-function shouldShowWhatsNew(currentVersion, seenVersion) {
-  if (!getWhatsNew(currentVersion)) return false;
-  if (!seenVersion) return true;
-  if (seenVersion === currentVersion) return false;
-  var cur  = currentVersion.split('.').map(Number);
-  var seen = seenVersion.split('.').map(Number);
-  for (var i = 0; i < 3; i++) {
-    if ((cur[i] || 0) > (seen[i] || 0)) return true;
-    if ((cur[i] || 0) < (seen[i] || 0)) return false;
-  }
-  return false;
-}
-
 // Node.js / Jest exports — no effect in browser (module is undefined there)
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { CATS, CMAP, _userCats: function() { return _userCats; },
-    getCatList, getCatMap, catById, CAT_COLORS, MNL, eur, ymKey, todayISO, fmtDay, esc,
-    WHATS_NEW, getWhatsNew, shouldShowWhatsNew };
+    setUserCats: function (c) { _userCats = c; },
+    getCatList, getActiveCatList, getCatMap, catById, totalsByCat, CAT_COLORS, MNL, eur, ymKey, todayISO, fmtDay, esc  };
 }

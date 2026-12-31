@@ -226,3 +226,19 @@ test('fmtDay formatteert datum met voorloopnul correct', () => {
   const result = fmtDay('2026-03-05');
   expect(result).toContain('5');
 });
+
+// ── totalsByCat & gearchiveerde categorieën ──────────────────────────────────
+
+const { totalsByCat, getActiveCatList, setUserCats } = require('../pwa/js/format.js');
+
+test('totalsByCat telt een onbekende categorie bij Overig, zodat het totaal klopt', () => {
+  const r = totalsByCat([{ cat: 'u_99', amount: 40 }, { cat: 'overig', amount: 10 }, { cat: 'wonen', amount: 60 }]);
+  expect(r.map(c => [c.id, c.amount])).toEqual([['wonen', 60], ['overig', 50]]);
+});
+
+test('gearchiveerde categorie is niet meer kiesbaar maar blijft in de cijfers', () => {
+  setUserCats([{ id: 'u_1', dbId: 1, label: 'Oud', emoji: '📼', color: '#EF4444', archived: true }]);
+  expect(getActiveCatList().some(c => c.id === 'u_1')).toBe(false);
+  expect(totalsByCat([{ cat: 'u_1', amount: 5 }])[0].label).toBe('Oud');
+  setUserCats([]);
+});
