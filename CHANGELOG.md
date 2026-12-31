@@ -29,6 +29,7 @@ Regels onder `### Technisch` ziet de gebruiker niet. Ontbreekt de huidige versie
 - Elke automatische boeking draagt `recurringId` en `recurringPeriod`.
 - Back-upschema 3 met tellingen. Schema 1 en 2 blijven leesbaar.
 - Content-Security-Policy, lokale lettertypes, geen externe verbindingen.
+- Volledig auditrapport in `docs/AUDIT-2.1.0.md`.
 - Verwijderd: `app/backend`, `app/frontend`, `AZURE.md` en `deploy-backend.yml`.
 - CI: lint, repositorycontrole, invarianttests, volledige gebruikersscenario's in Chromium en WebKit, en een controle na publicatie.
 
