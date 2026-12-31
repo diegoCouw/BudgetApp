@@ -54,7 +54,8 @@ class Device {
   constructor(browserName) { this.type = playwright[browserName]; this.profile = fs.mkdtempSync(path.join(os.tmpdir(), 'prospero-profiel-')); this.errors = []; }
   // today: 'JJJJ-MM-DD' laat de app denken dat het die dag is
   async open(url, { today, ...options } = {}) {
-    this.context = await this.type.launchPersistentContext(this.profile, { viewport: { width: 390, height: 844 }, locale: 'nl-BE', timezoneId: 'Europe/Brussels', acceptDownloads: true, ...options });
+    // Zonder schuivende vensters: de test tikt anders binnen 50 ms op een knop die nog beweegt (gemeten: 1 op 480 in WebKit)
+    this.context = await this.type.launchPersistentContext(this.profile, { viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', locale: 'nl-BE', timezoneId: 'Europe/Brussels', acceptDownloads: true, ...options });
     const page = this.context.pages()[0] || await this.context.newPage();
     // WebKit meldt het als fout wanneer een pagina herlaadt terwijl ze nog op updates controleert
     page.on('pageerror', e => { if (!/version\.json\?t=\d+ due to access control checks/.test(e.message)) this.errors.push(e.message); });

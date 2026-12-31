@@ -97,6 +97,7 @@ Fout 18 en 19 kwamen pas aan het licht door de WebKit-tests op GitHub.
 - **Tijdzones:** Jest slaagde lokaal in 5 tijdzones en op GitHub in 4.
 - **WebKit** kon lokaal niet draaien. Die resultaten komen enkel van GitHub.
 - **Eerste GitHub-run:** 1 test mislukte in Chromium en 2 in WebKit; 2 andere slaagden in WebKit pas bij de herhaling. Oorzaken: fout 18 en 19, en twee testfouten (lettertypes van de oude 2.0.0, en een WebKit-melding bij herladen). Daarna slaagde alles meteen.
+- **Latere run:** scenario C slaagde in WebKit pas bij de herhaling. Uit 480 metingen bleek dat de testrobot soms (1 keer) tikte terwijl het venster nog openschoof. Er was niets opgeslagen en geen saldo was fout. De tests gebruiken nu "minder beweging".
 
 | Dekking | Regels | Vertakkingen |
 |---|---|---|
