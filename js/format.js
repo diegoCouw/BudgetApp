@@ -44,11 +44,11 @@ function totalsByCat(expenses) {
   var m = {};
   expenses.forEach(function (t) {
     var id = catById(t.cat).id;
-    m[id] = (m[id] || 0) + t.amount;
+    m[id] = (m[id] || 0) + Math.round(t.amount * 100); // in centen
   });
   return getCatList()
     .filter(function (c) { return m[c.id]; })
-    .map(function (c) { return Object.assign({}, c, { amount: m[c.id] }); })
+    .map(function (c) { return Object.assign({}, c, { amount: m[c.id] / 100 }); })
     .sort(function (a, b) { return b.amount - a.amount; });
 }
 
@@ -67,7 +67,7 @@ var MNL = [
 var _numFmt = new Intl.NumberFormat('nl-BE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function eur(n) {
-  return '€ ' + _numFmt.format(n);
+  return (n < 0 ? '-' : '') + '€ ' + _numFmt.format(Math.abs(n));
 }
 
 function ymKey(y, m) {
@@ -87,17 +87,24 @@ function fmtDay(iso) {
     .toLocaleDateString('nl-BE', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
+function fmtShort(iso) {
+  var parts = iso.split('-').map(Number);
+  return new Date(parts[0], parts[1] - 1, parts[2])
+    .toLocaleDateString('nl-BE', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function esc(s) {
   return String(s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 // Node.js / Jest exports — no effect in browser (module is undefined there)
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { CATS, CMAP, _userCats: function() { return _userCats; },
     setUserCats: function (c) { _userCats = c; },
-    getCatList, getActiveCatList, getCatMap, catById, totalsByCat, CAT_COLORS, MNL, eur, ymKey, todayISO, fmtDay, esc  };
+    getCatList, getActiveCatList, getCatMap, catById, totalsByCat, CAT_COLORS, MNL, eur, ymKey, todayISO, fmtDay, fmtShort, esc  };
 }

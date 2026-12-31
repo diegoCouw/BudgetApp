@@ -220,6 +220,8 @@ async function checkWhatsNew() {
   if (isDevVersion() || seen === cur) return false;
   _lsSet('prospero_seen_version', cur);
   if (!seen && !(await getAllTxs()).length) return false; // nieuwe gebruiker
+  // Wie al iets aan het invullen is, wordt niet onderbroken: dan volgt het bij de volgende start
+  if (!document.getElementById('moverlay').hidden) { _lsSet('prospero_seen_version', seen || ''); return true; }
   var changes = seen ? changesSince(APP_CHANGELOG, seen) : APP_CHANGELOG.filter(function (c) { return c.version === cur; });
   if (!changes.length) return false;
   openWhatsNew(cur, changes.reduce(function (a, c) { return a.concat(c.changes); }, []));

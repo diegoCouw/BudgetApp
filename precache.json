@@ -1,9 +1,21 @@
 {
-  "version": "2.0.0+7daa275",
+  "version": "2.1.0+89e4361",
   "files": [
     {
       "url": "css/app.css",
-      "hash": "52c2f70a466d6506d0d37f039096b1216049660a699ca5fab8ceb56bd0bb512d"
+      "hash": "e9b26df3ae0536d7932eb54d3e4e0fd1970c402c15a715548a796868fdd1b7d7"
+    },
+    {
+      "url": "fonts/LICENSE.txt",
+      "hash": "f8e6f3b05db15469ea8942f1cc099d75c09aec7fd5a52b302246548fc26a9935"
+    },
+    {
+      "url": "fonts/inter.woff2",
+      "hash": "6b956daf69c81a610264f0898ea5ba954398ce3459d3bf20e17cfb2ebfd67258"
+    },
+    {
+      "url": "fonts/space-grotesk.woff2",
+      "hash": "c30bc6cc905be1746eb304524379c51ce0469e18e65ff848a4ed0826b8bfc88e"
     },
     {
       "url": "icons/icon-180.png",
@@ -27,39 +39,39 @@
     },
     {
       "url": "index.html",
-      "hash": "4a4c166b568f84c6fd4d182e92c883f46762cab77c9365a53e1548c0620550e1"
+      "hash": "7922a77931376fc39b2addd3f108ace5d70b1247865d95130f9d0177f659897c"
     },
     {
       "url": "js/app.js",
-      "hash": "28c9e6bc5c374160c6d132efcdaa4703034139221f5899a232672d8e4392e949"
+      "hash": "87e9c830c291be3741c0ea065ca2efa672e26e975b1bffb0e332427d7810f8b4"
     },
     {
       "url": "js/db.js",
-      "hash": "5b62cdd6663668334c8b99c50f7d558e0a1d19639c933226d677355e426719bb"
+      "hash": "bf95ece0b2775f17f1930abbbb654c724d10260b88b9289de9873d2c694aa907"
     },
     {
       "url": "js/format.js",
-      "hash": "169b98d0eaed88541c40a861aa51ec83bb829ef42f642fbdcca5b5e9e0894014"
+      "hash": "1b331602f29e1f972a7e7dad647ad24439964f553a4f88dcabee0a71f605880a"
     },
     {
       "url": "js/logic.js",
-      "hash": "be480d9842c2422d12a81c7b0b714c365779c701a13a6d3333d661f61902c48b"
+      "hash": "069d1bb9ce7e8fd2d721b5cd1bf16c26979ce7d0bc2837c3de371738e8fafcdd"
     },
     {
       "url": "js/modal.js",
-      "hash": "eb0d36af56e4e7c91f4b8f9c6b876920dafd7ddea38d70516874e8cfb92298be"
+      "hash": "3cd024bc46c7a0f6268661f28a3974362f2a211ee4850f64a3a59d72ab00dbf5"
     },
     {
       "url": "js/render.js",
-      "hash": "b2fd7c155becf0b9e2e59c7cef01d64d34842c2bc63c42de44dc1d5d38fa5c4d"
+      "hash": "45665d44b3f1fc17c6970d79c0fa7a3f085874d1c2080465c1773c9cc1dd43f5"
     },
     {
       "url": "js/update.js",
-      "hash": "74403a3a6e5819d49f5ddd10bc92b679a86d147dac8d279e42046f3d186af697"
+      "hash": "85fade2cbbae92d3efec727966cdc2a638859ad300a8a46c40514f0b4ac2e311"
     },
     {
       "url": "js/version.js",
-      "hash": "b735ef97b0a5dd691539ee45ee70811f20d99149c43d8216f6970ad894b8bfd8"
+      "hash": "42b7e5cc319499662830c54e7788cd08ac0b4eac7a64ecb2c38dc5327ddea8e4"
     },
     {
       "url": "manifest.json",

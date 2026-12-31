@@ -111,6 +111,30 @@ self.addEventListener('activate', e => {
 });
 
 // ── Bestanden serveren ──────────────────────────────────────────────────────
+// Safari geeft vlak na het starten soms een interne fout op Cache Storage. Even later lukt het wel.
+async function withRetry(read) {
+  for (let i = 0; ; i++) {
+    try { return await read(); }
+    catch (err) { if (i === 4) throw err; await new Promise(r => setTimeout(r, 50 << i)); }
+  }
+}
+
+// Bestand uit de actieve cache, of null als de browser die cache heeft opgeruimd
+async function fromActive(file) {
+  const active = await getActive();
+  if (active && await caches.has(active.cache)) {
+    // Nooit een ontbrekend bestand van het netwerk halen: dat kan al van een nieuwere versie zijn
+    return await (await caches.open(active.cache)).match(SCOPE + file) || new Response('Niet gevonden', { status: 404 });
+  }
+  // De verwijzing moet weg vóór een nieuwe installatie, anders serveren we uit een cache die nog halfvol is
+  if (active) await clearActive();
+  return null;
+}
+
+const RETRY_PAGE = '<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
+  '<title>Prospero</title><body style="font:17px/1.5 system-ui;padding:80px 24px;text-align:center"><h1 style="font-size:20px">Prospero kon niet openen</h1>' +
+  '<p>Je gegevens zijn niet gewist.</p><p><a href="./">Opnieuw proberen</a></p>';
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
@@ -119,15 +143,11 @@ self.addEventListener('fetch', e => {
   if (NETWORK_ONLY.includes(file)) return;
 
   e.respondWith((async () => {
-    const active = await getActive();
-    if (active && await caches.has(active.cache)) {
-      const hit = await (await caches.open(active.cache)).match(SCOPE + file);
-      // Nooit een ontbrekend bestand van het netwerk halen: dat kan al van een nieuwere versie zijn
-      return hit || new Response('Niet gevonden', { status: 404 });
-    }
-    // De browser heeft de cache opgeruimd: online verder werken en opnieuw installeren.
-    // De verwijzing moet eerst weg, anders serveren we uit de nieuwe cache terwijl die nog halfvol is.
-    if (active) await clearActive();
+    let hit;
+    try { hit = await withRetry(() => fromActive(file)); }
+    catch (_) { return new Response(RETRY_PAGE, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }); }
+    if (hit) return hit;
+    // De browser heeft de cache opgeruimd: online verder werken en opnieuw installeren
     if (req.mode === 'navigate') e.waitUntil(installFirstVersion().catch(() => {}));
     return fetch(req);
   })());
