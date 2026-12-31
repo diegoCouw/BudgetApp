@@ -16,3 +16,8 @@ obj/
 # Test output
 coverage/
 *.cobertura.xml
+
+# Build en Playwright
+dist/
+test-results/
+playwright-report/

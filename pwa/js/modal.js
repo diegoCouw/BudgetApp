@@ -1,9 +1,18 @@
 var _selCat = 'overig';
+var _closeTimer = null;
+var _modalLocked  = false; // tijdens een update kan het venster niet dicht
+var _onModalClose = null;
+
+function lockModal(on) { _modalLocked = on; }
+function setModalClose(fn) { _onModalClose = fn; }
 
 // ── Modal open/close ─────────────────────────────────────────────────────────
 function showModal() {
   var ov = document.getElementById('moverlay');
   var sh = document.getElementById('msheet');
+  sh.scrollTop = 0;
+  if (_closeTimer) { clearTimeout(_closeTimer); _closeTimer = null; }
+  else if (!ov.hidden) return; // al open: enkel de inhoud is vervangen
   ov.hidden = false;
   ov.style.opacity = '0';
   sh.style.transform = 'translateY(100%)';
@@ -18,221 +27,293 @@ function showModal() {
 }
 
 function closeModal() {
+  if (_modalLocked) return;
+  var onClose = _onModalClose;
+  _onModalClose = null;
+  if (onClose) onClose();
   var ov = document.getElementById('moverlay');
   var sh = document.getElementById('msheet');
   ov.style.opacity   = '0';
   sh.style.transform = 'translateY(100%)';
-  setTimeout(function () {
+  if (_closeTimer) clearTimeout(_closeTimer);
+  _closeTimer = setTimeout(function () {
+    _closeTimer = null;
     ov.hidden = true;
     ov.style.transition = '';
     sh.style.transition = '';
+    setTimeout(showQueuedUpdate, 600);
   }, 300);
 }
 
+// ── Kleine bouwstenen ────────────────────────────────────────────────────────
+var _toastTimer = null;
+function toast(msg) {
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(function () { el.hidden = true; }, 2600);
+}
+
+function _catButtons(selected) {
+  // Een gearchiveerde categorie blijft kiesbaar zolang deze transactie ze gebruikt
+  return getCatList().filter(function (c) { return !c.archived || c.id === selected; }).map(function (c) {
+    var short = c.label.length > 9 ? c.label.slice(0, 8) + '…' : c.label;
+    return '<button class="cat-btn' + (c.id === selected ? ' sel' : '') + '" data-cat="' + c.id + '" type="button">' +
+      '<span class="emo">' + esc(c.emoji) + '</span><span>' + esc(short) + '</span></button>';
+  }).join('');
+}
+
+function _wireCatGrid(gridId, onPick) {
+  var grid = document.getElementById(gridId);
+  if (!grid) return;
+  grid.addEventListener('click', function (e) {
+    var btn = e.target.closest('.cat-btn');
+    if (!btn) return;
+    grid.classList.remove('err');
+    grid.querySelectorAll('.cat-btn').forEach(function (b) { b.classList.toggle('sel', b === btn); });
+    onPick(btn.dataset.cat);
+  });
+}
+
+function _parseTags(s) {
+  return (s || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean);
+}
+
+// Verwijderen met een tweede tik als bevestiging
+function _wireDelete(id, onConfirm) {
+  var btn = document.getElementById(id);
+  if (!btn) return;
+  var armed = false;
+  btn.addEventListener('click', async function () {
+    if (!armed) { armed = true; btn.textContent = 'Zeker? Tik nogmaals om te verwijderen'; return; }
+    btn.disabled = true;
+    await onConfirm();
+  });
+}
+
+// Saldo na deze uitgave als dat onder nul gaat, anders null
+async function _negativeAfter(accountId, amount) {
+  var acc = _accounts.find(function (a) { return a.id === accountId; });
+  if (!acc || !hasKnownBalance(acc)) return null;
+  var after = round2(calcAccountBalance(acc, await getAllTxs(), todayISO()) - amount);
+  return after < 0 ? after : null;
+}
+
 // ── Add transaction ───────────────────────────────────────────────────────────
-function openAdd() {
-  var txType    = 'expense';
-  var splitMode = false;
-  var splits    = [{ cat: 'overig', amount: '' }, { cat: 'overig', amount: '' }];
-  _selCat = 'overig';
+function openAdd(opts) {
+  opts = opts || {};
+  var accs  = _accounts;
+  var zicht = accs.find(function (a) { return a.type === 'zicht'; });
+  var spaar = accs.find(function (a) { return a.type === 'spaar'; });
+  var f = _emptyForm(opts.date || todayISO());
+  var allTxs   = [];
+  var saving   = false;
+  var warned   = null; // bedrag waarvoor de saldowaarschuwing al getoond is
 
-  function buildForm(savedAmt, savedDate, savedDesc) {
-    savedAmt  = savedAmt  || '';
-    savedDate = savedDate || todayISO();
-    savedDesc = savedDesc || '';
+  function _emptyForm(date) {
+    return { type: 'expense', amt: '', date: date, desc: '', tags: '', cat: null, split: false,
+             splits: [{ cat: 'overig', amount: '' }, { cat: 'overig', amount: '' }],
+             from: zicht ? zicht.id : null, to: spaar ? spaar.id : null };
+  }
 
-    var allCats = getCatList();
-    var catBtns = allCats.map(function (c) {
-      var short = c.label.length > 9 ? c.label.slice(0, 8) + '…' : c.label;
-      return '<button class="cat-btn' + (c.id === _selCat ? ' sel' : '') +
-        '" data-cat="' + c.id + '" type="button">' +
-        '<span class="emo">' + c.emoji + '</span>' +
-        '<span>' + short + '</span>' +
-      '</button>';
-    }).join('');
+  function val(id, fallback) {
+    var el = document.getElementById(id);
+    return el ? el.value : fallback;
+  }
 
-    var isExpense  = txType === 'expense';
-    var isIncome   = txType === 'income';
-    var isTransfer = txType === 'transfer';
+  // Bewaart wat al ingevuld is vóór het formulier opnieuw opgebouwd wordt
+  function read() {
+    f.amt  = val(f.type === 'transfer' ? 'trans-amt' : 'amt-in', f.amt);
+    f.date = val('date-in', f.date);
+    f.desc = val('desc-in', f.desc);
+    f.tags = val('tags-in', f.tags);
+    f.from = Number(val('trans-from', f.from)) || null;
+    f.to   = Number(val('trans-to', f.to)) || null;
+  }
+
+  function build() {
+    var isExpense  = f.type === 'expense';
+    var isTransfer = f.type === 'transfer';
+    var noAccounts = isTransfer && accs.length < 2;
+    var quick      = isExpense && !f.split ? frequentEntries(allTxs, todayISO(), 8) : [];
 
     document.getElementById('mcontent').innerHTML =
       '<h2 class="mtitle">Transactie toevoegen</h2>' +
       '<div class="type-toggle">' +
-        '<button id="tt-expense" class="' + (isExpense  ? 'active' : '') + '" type="button">↓ Uitgave</button>' +
-        '<button id="tt-income"  class="' + (isIncome   ? 'active income-sel' : '') + '" type="button">↑ Inkomst</button>' +
-        '<button id="tt-transfer" class="' + (isTransfer ? 'active transfer-sel' : '') + '" type="button">⇄ Overschrijving</button>' +
+        '<button id="tt-expense" class="' + (isExpense ? 'active' : '') + '" type="button">↓ Uitgave</button>' +
+        '<button id="tt-income"  class="' + (f.type === 'income' ? 'active' : '') + '" type="button">↑ Inkomst</button>' +
+        '<button id="tt-transfer" class="' + (isTransfer ? 'active' : '') + '" type="button">⇄ Overschrijving</button>' +
       '</div>' +
+      (quick.length
+        ? '<div class="quick-row" aria-label="Vaak gebruikt">' + quick.map(function (q, i) {
+            return '<button class="quick" data-i="' + i + '" type="button">' + esc(catById(q.cat).emoji) + ' ' + esc(q.desc) +
+              '<b>' + eur(q.amount) + '</b></button>';
+          }).join('') + '</div>'
+        : '') +
+      (isTransfer ? _buildTransferForm(f, noAccounts) : _buildTxForm(f)) +
+      (isExpense && f.split ? _buildSplitRows(f.splits, getActiveCatList()) : '') +
+      (isExpense ? '<button class="btn-ghost" id="split-toggle" type="button" style="margin-top:0;">' +
+        (f.split ? '✕ Opdelen annuleren' : '⊕ Opdelen over categorieën') + '</button>' : '') +
+      (noAccounts ? '' :
+        '<div class="form-actions"><div class="form-err" id="form-err" role="alert"></div><div class="btns">' +
+        '<button class="btn-ghost" id="save-next-btn" type="button">Opslaan en volgende</button>' +
+        '<button class="btn-primary" id="save-btn" type="button">Opslaan</button></div></div>');
 
-      (isTransfer ? _buildTransferForm(savedAmt, savedDate, savedDesc) : _buildTxForm(isExpense, catBtns, savedAmt, savedDate, savedDesc)) +
-
-      (isExpense ? '<button class="btn-ghost" id="split-toggle" style="margin-top:4px;margin-bottom:0;">' +
-        (splitMode ? '✕ Opdelen annuleren' : '⊕ Opdelen') + '</button>' : '') +
-
-      (isExpense && splitMode ? _buildSplitRows(splits, getCatList()) : '') +
-
-      '<button class="btn-primary" id="save-btn" style="margin-top:12px;">Opslaan</button>';
-
-    // Wire type toggle
-    function wireToggle(id, type) {
-      document.getElementById(id).addEventListener('click', function () {
-        if (txType !== type) {
-          var a = document.getElementById('amt-in') || document.getElementById('trans-amt');
-          var curAmt  = a ? a.value : '';
-          var curDate = (document.getElementById('date-in')  || {}).value || todayISO();
-          var curDesc = (document.getElementById('desc-in')  || {}).value || '';
-          txType = type;
-          if (type !== 'expense') _selCat = 'overig';
-          buildForm(curAmt, curDate, curDesc);
-        }
+    ['expense', 'income', 'transfer'].forEach(function (type) {
+      document.getElementById('tt-' + type).addEventListener('click', function () {
+        if (f.type === type) return;
+        read(); f.type = type; build(); focusAmount();
       });
-    }
-    wireToggle('tt-expense', 'expense');
-    wireToggle('tt-income', 'income');
-    wireToggle('tt-transfer', 'transfer');
-
-    // Category grid (expense only)
-    if (isExpense) {
-      document.getElementById('cg').addEventListener('click', function (e) {
-        var btn = e.target.closest('.cat-btn');
-        if (!btn) return;
-        _selCat = btn.dataset.cat;
-        document.querySelectorAll('.cat-btn').forEach(function (b) { b.classList.remove('sel'); });
-        btn.classList.add('sel');
-      });
-    }
-
-    // Split toggle
-    if (isExpense && document.getElementById('split-toggle')) {
-      document.getElementById('split-toggle').addEventListener('click', function () {
-        var a = document.getElementById('amt-in');
-        var curAmt  = a ? a.value : savedAmt;
-        var curDate = (document.getElementById('date-in') || {}).value || savedDate;
-        var curDesc = (document.getElementById('desc-in') || {}).value || savedDesc;
-        splitMode = !splitMode;
-        if (splitMode) {
-          var tot = parseFloat(curAmt.replace(',', '.'));
-          if (tot > 0) {
-            splits = [
-              { cat: _selCat,   amount: '' },
-              { cat: 'overig',  amount: '' },
-            ];
-          }
-        }
-        buildForm(curAmt, curDate, curDesc);
-      });
-    }
-
-    // Split rows wiring (add row, remove row, update state on change)
-    if (isExpense && splitMode) {
-      _wireSplitRows(splits, getCatList(), function () {
-        var a = document.getElementById('amt-in');
-        var curAmt  = a ? a.value : savedAmt;
-        var curDate = (document.getElementById('date-in') || {}).value || savedDate;
-        var curDesc = (document.getElementById('desc-in') || {}).value || savedDesc;
-        buildForm(curAmt, curDate, curDesc);
-      });
-    }
-
-    // Save
-    document.getElementById('save-btn').addEventListener('click', async function () {
-      if (isTransfer) { await _saveTransfer(); return; }
-
-      var amtIn  = document.getElementById('amt-in');
-      var dateIn = document.getElementById('date-in');
-      var descIn = document.getElementById('desc-in');
-      var amount = parseFloat(amtIn.value.replace(',', '.'));
-      var date   = dateIn.value;
-      var desc   = descIn.value.trim();
-
-      if (!amount || amount <= 0) {
-        document.getElementById('amtwrap').style.borderColor = 'var(--danger)';
-        amtIn.focus(); return;
-      }
-      if (!date) return;
-
-      // Guard: zichtrekening cannot go negative on expense
-      if ((txType || 'expense') === 'expense' && typeof _accounts !== 'undefined') {
-        var allTx2  = await getAllTxs();
-        var zicht   = _accounts.find(function (a) { return a.type === 'zicht'; });
-        if (zicht) {
-          var curBal = _calcAccountBalance(zicht, allTx2);
-          if (curBal - amount < 0) {
-            document.getElementById('amtwrap').style.borderColor = 'var(--danger)';
-            var errEl = document.getElementById('bal-err');
-            if (!errEl) {
-              errEl = document.createElement('div');
-              errEl.id = 'bal-err';
-              errEl.style.cssText = 'color:var(--danger);font-size:13px;margin-top:6px;text-align:center;';
-              document.getElementById('amtwrap').insertAdjacentElement('afterend', errEl);
-            }
-            errEl.textContent = 'Onvoldoende saldo (beschikbaar: ' + eur(curBal) + ')';
-            return;
-          }
-        }
-      }
-
-      var tagsRaw = document.getElementById('tags-in') ? document.getElementById('tags-in').value : '';
-      var tags    = tagsRaw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-
-      var parts = date.split('-').map(Number);
-      var y = parts[0], m = parts[1];
-      var ymVal = ymKey(y, m - 1);
-
-      // Split mode: validate and save N transactions
-      if (isExpense && splitMode) {
-        var splitTotal = splits.reduce(function (s, r) { return s + (parseFloat(r.amount) || 0); }, 0);
-        splitTotal = Math.round(splitTotal * 100) / 100;
-        var target  = Math.round(amount * 100) / 100;
-        if (Math.abs(splitTotal - target) > 0.005) {
-          var remEl = document.getElementById('split-remaining');
-          if (remEl) remEl.style.color = 'var(--danger)';
-          return;
-        }
-        for (var si = 0; si < splits.length; si++) {
-          var sAmt = Math.round((parseFloat(splits[si].amount) || 0) * 100) / 100;
-          if (sAmt <= 0) continue;
-          await addTx({ amount: sAmt, cat: splits[si].cat, date: date, ym: ymVal,
-                        desc: desc, ts: Date.now() + si, type: 'expense', tags: tags });
-        }
-        closeModal(); curY = y; curM = m - 1; await render(); return;
-      }
-
-      await addTx({
-        amount: Math.round(amount * 100) / 100,
-        cat:    isIncome ? 'inkomst' : _selCat,
-        date:   date,
-        ym:     ymVal,
-        desc:   desc,
-        ts:     Date.now(),
-        type:   txType,
-        tags:   tags,
-      });
-
-      closeModal();
-      curY = y;
-      curM = m - 1;
-      await render();
     });
 
+    document.querySelectorAll('.quick').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var q = quick[Number(b.dataset.i)];
+        read(); f.amt = String(q.amount); f.desc = q.desc; f.cat = q.cat; build();
+      });
+    });
+
+    _wireCatGrid('cg', function (cat) { f.cat = cat; });
+    _wireDateChips();
+
+    // Ken je deze omschrijving al, dan staat de categorie meteen goed
+    var descIn = document.getElementById('desc-in');
+    if (isExpense && !f.split) descIn.addEventListener('change', function () {
+      var cat = f.cat ? null : suggestCat(descIn.value, allTxs);
+      if (!cat) return;
+      read(); f.cat = catById(cat).id; build();
+    });
+
+    if (document.getElementById('split-toggle')) {
+      document.getElementById('split-toggle').addEventListener('click', function () {
+        read();
+        f.split = !f.split;
+        if (f.split && f.cat) f.splits[0].cat = f.cat;
+        build();
+      });
+    }
+    if (isExpense && f.split) _wireSplitRows(f.splits, function () { read(); build(); });
+
+    if (!noAccounts) {
+      document.getElementById('save-btn').addEventListener('click', function () { save(false); });
+      document.getElementById('save-next-btn').addEventListener('click', function () { save(true); });
+    }
+  }
+
+  function focusAmount() {
     setTimeout(function () {
       var inp = document.getElementById('amt-in') || document.getElementById('trans-amt');
       if (inp) inp.focus();
     }, 80);
   }
 
-  buildForm();
-  showModal();
+  function fail(msg, focusId) {
+    document.getElementById('form-err').textContent = msg;
+    var el = focusId && document.getElementById(focusId);
+    if (el) el.focus();
+  }
+
+  // Zet het formulier om in transacties, of toont wat er nog ontbreekt
+  function collect() {
+    read();
+    var amount = parseAmount(f.amt);
+    var base   = { date: f.date, ym: (f.date || '').slice(0, 7), desc: f.desc.trim(), ts: Date.now(), type: f.type, tags: _parseTags(f.tags) };
+    if (!(amount > 0)) {
+      document.getElementById('amtwrap').style.borderColor = 'var(--danger)';
+      return fail('Vul een bedrag in.', f.type === 'transfer' ? 'trans-amt' : 'amt-in');
+    }
+    if (!isValidISO(f.date)) return fail('Kies een datum.', 'date-in');
+
+    if (f.type === 'transfer') {
+      if (f.from === f.to) return fail('Kies twee verschillende rekeningen.');
+      return [Object.assign(base, { amount: amount, cat: 'transfer', desc: base.desc || 'Overschrijving', fromAccountId: f.from, toAccountId: f.to })];
+    }
+    if (f.type === 'income') return [Object.assign(base, { amount: amount, cat: 'inkomst' })];
+
+    if (f.split) {
+      var rows = f.splits.map(function (s) { return { cat: s.cat, amount: parseAmount(s.amount) }; })
+                         .filter(function (s) { return s.amount > 0; });
+      if (Math.abs(sumAmounts(rows) - amount) > 0.005) return fail('De verdeling klopt nog niet met het totaalbedrag.');
+      return rows.map(function (s, i) { return Object.assign({}, base, { amount: s.amount, cat: s.cat, ts: base.ts + i }); });
+    }
+    if (!f.cat) {
+      document.getElementById('cg').classList.add('err');
+      return fail('Kies een categorie.');
+    }
+    return [Object.assign(base, { amount: amount, cat: f.cat })];
+  }
+
+  async function save(next) {
+    if (saving) return;
+    var txs = collect();
+    if (!txs) return;
+    saving = true;
+    try {
+      var total = sumAmounts(txs);
+      var accId = f.type === 'transfer' ? f.from : (f.type === 'expense' && zicht ? zicht.id : null);
+      var after = accId && warned !== total ? await _negativeAfter(accId, total) : null;
+      if (after !== null) {
+        warned = total;
+        fail('Je saldo wordt dan ' + eur(after) + '. Tik nogmaals om toch op te slaan.');
+        return;
+      }
+      for (var i = 0; i < txs.length; i++) txs[i].id = await addTx(txs[i]);
+
+      var p = f.date.split('-').map(Number);
+      curY = p[0]; curM = p[1] - 1;
+      if (next) {
+        allTxs = await getAllTxs();
+        var day = sumAmounts(allTxs.filter(function (t) { return t.date === f.date && isExpenseTx(t); }));
+        toast(eur(total) + ' opgeslagen. Uitgaven die dag: ' + eur(day));
+        var type = f.type;
+        f = _emptyForm(f.date); f.type = type; warned = null;
+        build();
+        document.getElementById('msheet').scrollTop = 0;
+        focusAmount();
+      } else {
+        closeModal();
+        toast(eur(total) + ' opgeslagen');
+      }
+      await render();
+    } catch (e) {
+      console.warn('opslaan:', e);
+      fail('Opslaan is mislukt. Probeer opnieuw.');
+    } finally {
+      saving = false;
+    }
+  }
+
+  getAllTxs().then(function (txs) {
+    allTxs = txs;
+    build();
+    showModal();
+    focusAmount();
+  });
+}
+
+function _dateField(date) {
+  var today = todayISO(), yest = addDays(today, -1);
+  return '<div class="field"><div class="field-lbl">Datum</div><div class="date-row">' +
+    '<button class="date-chip' + (date === today ? ' sel' : '') + '" data-d="' + today + '" type="button">Vandaag</button>' +
+    '<button class="date-chip' + (date === yest  ? ' sel' : '') + '" data-d="' + yest  + '" type="button">Gisteren</button>' +
+    '<input class="form-in" type="date" id="date-in" aria-label="Datum" value="' + date + '"></div></div>';
+}
+
+function _wireDateChips() {
+  var input = document.getElementById('date-in');
+  var chips = document.querySelectorAll('.date-chip');
+  if (!input) return;
+  function sync() { chips.forEach(function (c) { c.classList.toggle('sel', c.dataset.d === input.value); }); }
+  chips.forEach(function (c) { c.addEventListener('click', function () { input.value = c.dataset.d; sync(); }); });
+  input.addEventListener('change', sync);
 }
 
 function _buildSplitRows(splits, allCats) {
-  var catOpts = allCats.map(function (c) {
-    return '<option value="' + c.id + '">' + c.emoji + ' ' + esc(c.label) + '</option>';
-  }).join('');
-
   var rows = splits.map(function (s, i) {
     var opts = allCats.map(function (c) {
       return '<option value="' + c.id + '"' + (c.id === s.cat ? ' selected' : '') + '>' +
-        c.emoji + ' ' + esc(c.label) + '</option>';
+        esc(c.emoji) + ' ' + esc(c.label) + '</option>';
     }).join('');
     return '<div class="split-row" data-idx="' + i + '">' +
       '<span class="amt-sign" style="margin-left:0;">€</span>' +
@@ -253,7 +334,7 @@ function _buildSplitRows(splits, allCats) {
   '</div>';
 }
 
-function _wireSplitRows(splits, allCats, rebuild) {
+function _wireSplitRows(splits, rebuild) {
   function readAndUpdate() {
     document.querySelectorAll('.split-row').forEach(function (row) {
       var idx = Number(row.dataset.idx);
@@ -309,132 +390,71 @@ function _wireSplitRows(splits, allCats, rebuild) {
   updateRemaining();
 }
 
-function _buildTxForm(isExpense, catBtns, savedAmt, savedDate, savedDesc, savedTags) {
-  var placeholder = isExpense ? 'Bijv. Albert Heijn' : 'Bijv. Loon';
-  var tagsVal = savedTags && savedTags.length ? savedTags.join(', ') : '';
+function _buildTxForm(f) {
+  var isExpense = f.type === 'expense';
   return '<div class="amt-wrap" id="amtwrap">' +
       '<span class="amt-sign">€</span>' +
-      '<input id="amt-in" type="number" inputmode="decimal" placeholder="0,00" step="0.01" min="0" value="' + savedAmt + '">' +
+      '<input id="amt-in" type="number" inputmode="decimal" aria-label="Bedrag" placeholder="0,00" step="0.01" min="0" value="' + esc(f.amt) + '">' +
     '</div>' +
-    (isExpense ? '<div class="field-lbl">Categorie</div><div class="cat-grid" id="cg">' + catBtns + '</div>' : '') +
-    '<div class="field">' +
-      '<div class="field-lbl">Datum</div>' +
-      '<input class="form-in" type="date" id="date-in" value="' + savedDate + '">' +
-    '</div>' +
+    (isExpense && !f.split ? '<div class="field-lbl">Categorie</div><div class="cat-grid" id="cg">' + _catButtons(f.cat) + '</div>' : '') +
     '<div class="field">' +
       '<div class="field-lbl">' + (isExpense ? 'Omschrijving' : 'Bron') + ' (optioneel)</div>' +
-      '<input class="form-in" type="text" id="desc-in" placeholder="' + placeholder + '" maxlength="80" value="' + esc(savedDesc) + '">' +
+      '<input class="form-in" type="text" id="desc-in" placeholder="' + (isExpense ? 'Bijv. bakker' : 'Bijv. loon') + '" maxlength="80" value="' + esc(f.desc) + '">' +
     '</div>' +
+    _dateField(f.date) +
     '<div class="field">' +
       '<div class="field-lbl">Tags (optioneel, kommagescheiden)</div>' +
-      '<input class="form-in" type="text" id="tags-in" placeholder="Bijv. vakantie, werk" maxlength="120" value="' + esc(tagsVal) + '">' +
+      '<input class="form-in" type="text" id="tags-in" placeholder="Bijv. vakantie, werk" maxlength="120" value="' + esc(f.tags) + '">' +
     '</div>';
 }
 
-function _buildTransferForm(savedAmt, savedDate, savedDesc) {
-  // Accounts loaded globally as _accounts (populated at boot)
-  var accs     = typeof _accounts !== 'undefined' ? _accounts : [];
-  var zicht    = accs.find(function (a) { return a.type === 'zicht'; });
-  var spaar    = accs.filter(function (a) { return a.type === 'spaar'; });
-
-  var fromOpts = accs.map(function (a) {
-    var def = zicht && a.id === zicht.id;
-    return '<option value="' + a.id + '"' + (def ? ' selected' : '') + '>' + esc(a.name) + '</option>';
-  }).join('');
-
-  var toOpts = accs.map(function (a) {
-    var def = spaar.length > 0 && a.id === spaar[0].id;
-    return '<option value="' + a.id + '"' + (def ? ' selected' : '') + '>' + esc(a.name) + '</option>';
-  }).join('');
-
-  if (!accs.length) {
+function _buildTransferForm(f, noAccounts) {
+  if (noAccounts) {
     return '<div style="padding:14px;text-align:center;color:var(--muted);font-size:14px;">' +
-      'Voeg eerst rekeningen toe via Instellingen → Rekeningen.</div>';
+      'Voeg eerst een spaarrekening toe via Instellingen → Rekeningen.</div>';
   }
-
+  function opts(sel) {
+    return _accounts.map(function (a) {
+      return '<option value="' + a.id + '"' + (a.id === sel ? ' selected' : '') + '>' + esc(a.name) + '</option>';
+    }).join('');
+  }
   return '<div class="amt-wrap" id="amtwrap">' +
       '<span class="amt-sign">€</span>' +
-      '<input id="trans-amt" type="number" inputmode="decimal" placeholder="0,00" step="0.01" min="0" value="' + savedAmt + '">' +
+      '<input id="trans-amt" type="number" inputmode="decimal" aria-label="Bedrag" placeholder="0,00" step="0.01" min="0" value="' + esc(f.amt) + '">' +
     '</div>' +
-    '<div class="field">' +
-      '<div class="field-lbl">Van</div>' +
-      '<select class="form-in" id="trans-from">' + fromOpts + '</select>' +
-    '</div>' +
-    '<div class="field">' +
-      '<div class="field-lbl">Naar</div>' +
-      '<select class="form-in" id="trans-to">' + toOpts + '</select>' +
-    '</div>' +
-    '<div class="field">' +
-      '<div class="field-lbl">Datum</div>' +
-      '<input class="form-in" type="date" id="date-in" value="' + savedDate + '">' +
-    '</div>' +
-    '<div class="field">' +
-      '<div class="field-lbl">Omschrijving (optioneel)</div>' +
-      '<input class="form-in" type="text" id="desc-in" placeholder="Bijv. Sparen" maxlength="80" value="' + esc(savedDesc) + '">' +
-    '</div>';
+    '<div class="field"><div class="field-lbl">Van</div><select class="form-in" id="trans-from">' + opts(f.from) + '</select></div>' +
+    '<div class="field"><div class="field-lbl">Naar</div><select class="form-in" id="trans-to">' + opts(f.to) + '</select></div>' +
+    _dateField(f.date) +
+    '<div class="field"><div class="field-lbl">Omschrijving (optioneel)</div>' +
+      '<input class="form-in" type="text" id="desc-in" placeholder="Bijv. sparen" maxlength="80" value="' + esc(f.desc) + '"></div>';
 }
 
-async function _saveTransfer() {
-  var amtEl  = document.getElementById('trans-amt');
-  var fromEl = document.getElementById('trans-from');
-  var toEl   = document.getElementById('trans-to');
-  var dateEl = document.getElementById('date-in');
-  var descEl = document.getElementById('desc-in');
+// ── Eén dag bekijken ──────────────────────────────────────────────────────────
+async function openDay(date) {
+  var txs      = await getTxsByDateRange(date, date);
+  var total    = sumAmounts(txs.filter(isExpenseTx));
+  var noSpend  = !!getNoSpend()[date];
+  var isFuture = date > todayISO();
 
-  if (!amtEl) return;
+  document.getElementById('mcontent').innerHTML =
+    '<h2 class="mtitle" style="margin-bottom:4px;">' + fmtDay(date).replace(/^./, function (c) { return c.toUpperCase(); }) + '</h2>' +
+    '<p class="hint" style="margin:0 0 16px;">' +
+      (total ? 'Uitgegeven: ' + eur(total) : (noSpend ? 'Niets uitgegeven ✓' : 'Nog geen uitgaven ingegeven')) + '</p>' +
+    (txs.length ? '<div class="card" id="day-list" style="margin-bottom:12px;">' + txs.map(txHTML).join('') + '</div>' : '') +
+    '<button class="btn-primary" id="day-add" type="button">+ Uitgave toevoegen</button>' +
+    (total || isFuture ? '' : '<button class="btn-ghost" id="day-none" type="button">' +
+      (noSpend ? 'Markering "niets uitgegeven" wissen' : 'Niets uitgegeven deze dag') + '</button>');
 
-  var amount = parseFloat(amtEl.value.replace(',', '.'));
-  var fromId = Number(fromEl.value);
-  var toId   = Number(toEl.value);
-  var date   = dateEl.value;
-  var desc   = descEl.value.trim();
-
-  if (!amount || amount <= 0) {
-    document.getElementById('amtwrap').style.borderColor = 'var(--danger)';
-    amtEl.focus(); return;
+  if (txs.length) bindTxClicks(document.getElementById('day-list'), txs);
+  document.getElementById('day-add').addEventListener('click', function () { openAdd({ date: date }); });
+  if (document.getElementById('day-none')) {
+    document.getElementById('day-none').addEventListener('click', async function () {
+      setNoSpend(date, !noSpend);
+      closeModal();
+      await render();
+    });
   }
-  if (!date || fromId === toId) return;
-
-  // Guard: source account cannot go negative on transfer
-  if (typeof _accounts !== 'undefined') {
-    var allTxT   = await getAllTxs();
-    var fromAccT = _accounts.find(function (a) { return a.id === fromId; });
-    if (fromAccT) {
-      var fromBal = _calcAccountBalance(fromAccT, allTxT);
-      if (fromBal - amount < 0) {
-        document.getElementById('amtwrap').style.borderColor = 'var(--danger)';
-        var tErrEl = document.getElementById('bal-err');
-        if (!tErrEl) {
-          tErrEl = document.createElement('div');
-          tErrEl.id = 'bal-err';
-          tErrEl.style.cssText = 'color:var(--danger);font-size:13px;margin-top:6px;text-align:center;';
-          document.getElementById('amtwrap').insertAdjacentElement('afterend', tErrEl);
-        }
-        tErrEl.textContent = 'Onvoldoende saldo op bronrekening (beschikbaar: ' + eur(fromBal) + ')';
-        return;
-      }
-    }
-  }
-
-  var parts = date.split('-').map(Number);
-  var y = parts[0], m = parts[1];
-
-  await addTx({
-    amount: Math.round(amount * 100) / 100,
-    cat:    'transfer',
-    date:   date,
-    ym:     ymKey(y, m - 1),
-    desc:   desc || 'Overschrijving',
-    ts:     Date.now(),
-    type:   'transfer',
-    fromAccountId: fromId,
-    toAccountId:   toId,
-  });
-
-  closeModal();
-  curY = y;
-  curM = m - 1;
-  await render();
+  showModal();
 }
 
 // ── Transaction detail ────────────────────────────────────────────────────────
@@ -487,9 +507,9 @@ function _renderDetail(tx, c, confirming) {
   document.getElementById('mcontent').innerHTML =
     '<h2 class="mtitle">Transactie</h2>' +
     '<div class="detail-hero">' +
-      '<div class="detail-icon" style="background:' + c.color + '1a">' + c.emoji + '</div>' +
+      '<div class="detail-icon" style="background:' + c.color + '1a">' + esc(c.emoji) + '</div>' +
       '<div>' +
-        '<div class="detail-cat">' + c.label + '</div>' +
+        '<div class="detail-cat">' + esc(c.label) + '</div>' +
         '<div class="detail-amt' + amtClass + '">' + amtPrefix + eur(tx.amount) + '</div>' +
       '</div>' +
     '</div>' +
@@ -522,7 +542,7 @@ function _renderDetail(tx, c, confirming) {
 // ── Edit transaction ──────────────────────────────────────────────────────────
 function openEdit(tx) {
   var isExpense = (tx.type || 'expense') === 'expense';
-  _selCat = tx.cat || 'overig';
+  _selCat = isExpense ? catById(tx.cat).id : tx.cat;
 
   function buildEditForm(confirming, pendingData) {
     var html = '<h2 class="mtitle">Transactie bewerken</h2>';
@@ -544,47 +564,32 @@ function openEdit(tx) {
         await render();
       });
       document.getElementById('cancel-confirm-btn').addEventListener('click', function () {
-        buildEditForm(false, null);
+        buildEditForm(false, pendingData);
       });
       return;
     }
 
-    var allCats = getCatList();
-    var catBtns = isExpense ? allCats.map(function (c) {
-      var short = c.label.length > 9 ? c.label.slice(0, 8) + '…' : c.label;
-      return '<button class="cat-btn' + (c.id === _selCat ? ' sel' : '') +
-        '" data-cat="' + c.id + '" type="button">' +
-        '<span class="emo">' + c.emoji + '</span><span>' + short + '</span></button>';
-    }).join('') : '';
-
+    var v = pendingData || tx;
     html +=
       '<div class="amt-wrap" id="amtwrap">' +
         '<span class="amt-sign">€</span>' +
-        '<input id="amt-in" type="number" inputmode="decimal" placeholder="0,00" step="0.01" min="0" value="' + tx.amount + '">' +
+        '<input id="amt-in" type="number" inputmode="decimal" placeholder="0,00" step="0.01" min="0" value="' + v.amount + '" aria-label="Bedrag">' +
       '</div>' +
-      (isExpense ? '<div class="field-lbl">Categorie</div><div class="cat-grid" id="cg">' + catBtns + '</div>' : '') +
+      (isExpense ? '<div class="field-lbl">Categorie</div><div class="cat-grid" id="cg">' + _catButtons(_selCat) + '</div>' : '') +
       '<div class="field"><div class="field-lbl">Datum</div>' +
-        '<input class="form-in" type="date" id="date-in" value="' + tx.date + '">' +
+        '<input class="form-in" type="date" id="date-in" value="' + v.date + '">' +
       '</div>' +
       '<div class="field"><div class="field-lbl">Omschrijving (optioneel)</div>' +
-        '<input class="form-in" type="text" id="desc-in" placeholder="Bijv. Albert Heijn" maxlength="80" value="' + esc(tx.desc || '') + '">' +
+        '<input class="form-in" type="text" id="desc-in" placeholder="Bijv. bakker" maxlength="80" value="' + esc(v.desc || '') + '">' +
       '</div>' +
       '<div class="field"><div class="field-lbl">Tags (optioneel, kommagescheiden)</div>' +
-        '<input class="form-in" type="text" id="tags-in" placeholder="Bijv. vakantie, werk" maxlength="120" value="' + esc((tx.tags || []).join(', ')) + '">' +
+        '<input class="form-in" type="text" id="tags-in" placeholder="Bijv. vakantie, werk" maxlength="120" value="' + esc((v.tags || []).join(', ')) + '">' +
       '</div>' +
       '<button class="btn-primary" id="save-edit-btn">Bewerken</button>';
 
     document.getElementById('mcontent').innerHTML = html;
 
-    if (isExpense) {
-      document.getElementById('cg').addEventListener('click', function (e) {
-        var btn = e.target.closest('.cat-btn');
-        if (!btn) return;
-        _selCat = btn.dataset.cat;
-        document.querySelectorAll('.cat-btn').forEach(function (b) { b.classList.remove('sel'); });
-        btn.classList.add('sel');
-      });
-    }
+    _wireCatGrid('cg', function (cat) { _selCat = cat; });
 
     document.getElementById('save-edit-btn').addEventListener('click', function () {
       var amount   = parseFloat(document.getElementById('amt-in').value.replace(',', '.'));
@@ -600,17 +605,9 @@ function openEdit(tx) {
       }
       if (!date) return;
 
-      var parts = date.split('-').map(Number);
-      buildEditForm(true, {
-        amount: Math.round(amount * 100) / 100,
-        cat:    _selCat,
-        date:   date,
-        ym:     ymKey(parts[0], parts[1] - 1),
-        desc:   desc,
-        ts:     tx.ts,
-        type:   tx.type || 'expense',
-        tags:   tags2,
-      });
+      buildEditForm(true, Object.assign({}, tx, {
+        amount: round2(amount), cat: _selCat, date: date, ym: date.slice(0, 7), desc: desc, tags: tags2,
+      }));
     });
   }
 
@@ -647,31 +644,15 @@ function openRollover(surplus, prevYm, onDone) {
     document.getElementById('mcontent').innerHTML =
       '<h2 class="mtitle">Maandoverschot ' + esc(label) + '</h2>' +
       '<div style="text-align:center;font-size:28px;font-weight:700;color:var(--accent);margin:8px 0 20px;">' + eur(surplus) + '</div>' +
-      '<p style="font-size:14px;color:var(--muted);margin:0 0 16px;">Je had vorige maand een overschot. Wat wil je hiermee doen?</p>' +
-      '<button class="btn-primary" id="rollover-carry">Meenemen naar deze maand</button>' +
+      '<p style="font-size:14px;color:var(--muted);margin:0 0 16px;line-height:1.5;">Je hield vorige maand geld over. Het staat al in het saldo van je zichtrekening. Wil je het daar laten of sparen?</p>' +
+      '<button class="btn-primary" id="rollover-keep">Laten staan</button>' +
       '<div style="margin:12px 0 4px;font-size:13px;font-weight:600;color:var(--muted);">Naar spaarrekening</div>' +
       spaarHtml +
-      '<button class="btn-ghost" id="rollover-ignore" style="margin-top:16px;color:var(--muted);">Negeren</button>';
+      '<button class="btn-ghost" id="rollover-later" style="margin-top:16px;">Later beslissen, ik moet nog uitgaven ingeven</button>';
 
-    document.getElementById('rollover-carry').addEventListener('click', async function () {
-      var today   = todayISO();
-      var parts   = today.split('-').map(Number);
-      await addTx({
-        amount: Math.round(surplus * 100) / 100,
-        cat:    'inkomst',
-        date:   today,
-        ym:     ymKey(parts[0], parts[1] - 1),
-        desc:   'Overschot ' + prevYm,
-        ts:     Date.now(),
-        type:   'income',
-      });
-      markDone('carry');
-      await render();
-    });
-
-    document.getElementById('rollover-ignore').addEventListener('click', function () {
-      markDone('ignore');
-    });
+    // Geen transactie: het overschot zit al in het saldo en zou anders dubbel tellen
+    document.getElementById('rollover-keep').addEventListener('click', function () { markDone('keep'); });
+    document.getElementById('rollover-later').addEventListener('click', closeModal);
 
     document.querySelectorAll('.rollover-spaar').forEach(function (btn) {
       btn.addEventListener('click', async function () {
@@ -702,9 +683,65 @@ function openRollover(surplus, prevYm, onDone) {
   showModal();
 }
 
+// ── Bestanden bewaren ─────────────────────────────────────────────────────────
+// Op iPhone/iPad opent het deelmenu ("Bewaar in Bestanden"), elders een download.
+// Geeft false terug als het bewaren geannuleerd is.
+async function saveFile(name, content, type) {
+  var blob  = new Blob([content], { type: type });
+  var isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (isIOS && navigator.canShare) {
+    var file = new File([blob], name, { type: type });
+    if (navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return true; }
+      catch (e) { if (e.name === 'AbortError') return false; }
+    }
+  }
+  var url = URL.createObjectURL(blob);
+  var a   = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+  return true;
+}
+
+function _readJSON(key) {
+  try { return JSON.parse(localStorage.getItem(key) || '{}'); } catch (_) { return {}; }
+}
+
+async function exportBackup() {
+  try {
+    var data     = await readAllData();
+    var settings = { nospend: getNoSpend(), rollover: _readJSON('budget_rollover') };
+    var json     = JSON.stringify(buildBackup(data, settings, APP_VERSION, new Date().toISOString()), null, 2);
+    if (!await saveFile('prospero-backup-' + todayISO() + '.json', json, 'application/json')) return false;
+    try { localStorage.setItem('prospero_last_backup', todayISO()); } catch (_) {}
+    toast('Back-up gemaakt');
+    return true;
+  } catch (e) {
+    console.warn('back-up:', e);
+    toast('Back-up maken is mislukt');
+    return false;
+  }
+}
+
+async function exportCSV() {
+  var txs     = await getAllTxs();
+  var TYPE_NL = { expense: 'Uitgave', income: 'Inkomst', transfer: 'Overschrijving' };
+  function q(s) { return '"' + String(s).replace(/"/g, '""') + '"'; }
+  var rows = ['Datum;Type;Categorie;Omschrijving;Tags;Bedrag'];
+  txs.sort(function (a, b) { return b.date.localeCompare(a.date) || b.id - a.id; }).forEach(function (t) {
+    var type = t.type || 'expense';
+    rows.push([t.date.split('-').reverse().join('/'), TYPE_NL[type],
+      q(type === 'expense' ? catById(t.cat).label : TYPE_NL[type]), q(t.desc || ''), q((t.tags || []).join(', ')),
+      t.amount.toFixed(2).replace('.', ',')].join(';'));
+  });
+  await saveFile('prospero-' + todayISO() + '.csv', '\uFEFF' + rows.join('\r\n'), 'text/csv'); // BOM voor Excel nl-BE
+}
+
 // ── Settings ──────────────────────────────────────────────────────────────────
 function _settingsLink(id, icon, title, sub) {
-  return '<div class="settings-link" id="' + id + '">' +
+  return '<div class="settings-link" id="' + id + '" role="button" tabindex="0">' +
     '<div>' +
       '<div style="font-size:15px;font-weight:500;">' + icon + ' ' + title + '</div>' +
       '<div style="font-size:13px;color:var(--muted);margin-top:2px;">' + sub + '</div>' +
@@ -714,614 +751,519 @@ function _settingsLink(id, icon, title, sub) {
 }
 
 function openSettings() {
+  var lastBackup = null;
+  try { lastBackup = localStorage.getItem('prospero_last_backup'); } catch (_) {}
+
   document.getElementById('mcontent').innerHTML =
     '<h2 class="mtitle">Instellingen</h2>' +
     '<div class="card" style="margin-bottom:20px;"><div style="padding:0 16px;">' +
       '<div class="settings-row"><span>Versie</span><span>' + APP_VERSION + '</span></div>' +
-      '<div class="settings-row"><span>Data opslag</span><span>Lokaal op dit apparaat</span></div>' +
+      '<div class="settings-row"><span>Gegevens</span><span>Alleen op dit toestel</span></div>' +
+      '<div class="settings-row"><span>Laatste back-up</span><span>' + (lastBackup ? lastBackup.split('-').reverse().join('/') : 'Nog geen') + '</span></div>' +
     '</div></div>' +
 
     '<p class="field-lbl">Beheer</p>' +
     _settingsLink('link-goals',     '🎯', 'Doelstellingen',   'Budgetten en spaardoelen') +
-    _settingsLink('link-cats',      '🏷️', 'Categorieën', 'Eigen categorieën toevoegen') +
-    _settingsLink('link-accounts',  '🏦', 'Rekeningen',       'Zicht- en spaarrekeningen') +
-    _settingsLink('link-recurring', '🔄', 'Domicilieringen',  'Vaste maandelijkse betalingen') +
+    _settingsLink('link-cats',      '🏷️', 'Categorieën', 'Eigen categorieën beheren') +
+    _settingsLink('link-accounts',  '🏦', 'Rekeningen',       'Saldo instellen en controleren') +
+    _settingsLink('link-recurring', '🔄', 'Domicilieringen',  'Vaste betalingen en inkomsten') +
+    _settingsLink('link-reminder',  '⏰', 'Dagelijkse herinnering', 'Elke avond je uitgaven ingeven') +
 
-    '<p class="field-lbl" style="margin-top:20px;">Meldingen</p>' +
+    '<p class="field-lbl" style="margin-top:20px;">Back-up</p>' +
+    '<button class="btn-primary" id="export-btn">Back-up maken</button>' +
+    '<button class="btn-ghost" id="import-btn">Back-up terugzetten</button>' +
+    '<button class="btn-ghost" id="export-csv-btn">Exporteren voor Excel (CSV)</button>' +
+    '<input type="file" id="import-file" accept=".json,application/json" style="display:none">' +
+    '<div id="import-preview"></div>' +
+
+    '<p class="field-lbl" style="margin-top:20px;">Budgetmeldingen</p>' +
     (function () {
-      if (!('Notification' in window)) return '<div style="color:var(--muted);font-size:13px;">Meldingen worden niet ondersteund door deze browser.</div>';
+      if (!('Notification' in window)) return '<div class="hint">Meldingen werken pas als de app op je beginscherm staat.</div>';
       var perm = Notification.permission;
       if (perm === 'granted')
         return '<div class="update-feedback ok" style="margin-bottom:8px;">Meldingen ingeschakeld ✓</div>' +
-               '<button class="btn-ghost" id="notif-reset-btn" style="font-size:13px;">Stuur test-melding</button>';
+               '<button class="btn-ghost" id="notif-test-btn" style="font-size:13px;">Stuur testmelding</button>';
       if (perm === 'denied')
-        return '<div class="update-feedback err">Meldingen geblokkeerd. Sta ze toe via de browserinstellingen.</div>';
-      return '<button class="btn-primary" id="notif-enable-btn">Meldingen inschakelen</button>' +
-             '<div style="color:var(--muted);font-size:12px;margin-top:4px;">Je ontvangt een melding als een budgetdoelstelling 80% bereikt.</div>';
+        return '<div class="update-feedback err">Meldingen geblokkeerd. Sta ze toe via de instellingen van je toestel.</div>';
+      return '<button class="btn-ghost" id="notif-enable-btn">Meldingen inschakelen</button>' +
+             '<div class="hint">Je ziet een melding als je in de app 80% van een budget bereikt.</div>';
     })() +
     '<div id="notif-feedback"></div>' +
 
     '<p class="field-lbl" style="margin-top:20px;">Updates</p>' +
-    (updateWaiting
-      ? '<div class="update-feedback ok" style="margin-bottom:10px;">Update gedownload — klaar om te installeren.</div>' +
-        '<button class="btn-primary" id="check-upd-btn">Herladen om te installeren</button>'
-      : '<button class="btn-primary" id="check-upd-btn">Controleren op updates</button>') +
-    '<div id="upd-feedback"></div>' +
+    (_update
+      ? '<div class="update-feedback ok" style="margin-bottom:10px;">Versie ' + esc(_update.version) + ' staat klaar.</div>' +
+        '<button class="btn-primary" id="show-upd-btn">Bekijk update</button>'
+      : '') +
+    '<button class="btn-ghost" id="check-upd-btn">Controleer op updates</button>' +
+    '<div id="upd-feedback" role="status" aria-live="polite"></div>';
 
-    '<p class="field-lbl" style="margin-top:20px;">Data beheer</p>' +
-    '<button class="btn-primary" id="export-btn">Exporteer data (JSON)</button>' +
-    '<button class="btn-ghost" id="export-csv-btn" style="margin-top:10px;">Exporteer als CSV</button>' +
-    '<button class="btn-ghost" id="import-btn" style="margin-top:10px;">Importeer data</button>' +
-    '<input type="file" id="import-file" accept=".json" style="display:none">' +
-    '<div id="import-preview"></div>';
-
-  // Notification handlers
   if (document.getElementById('notif-enable-btn')) {
     document.getElementById('notif-enable-btn').addEventListener('click', async function () {
       var fb = document.getElementById('notif-feedback');
       try {
-        var result = await Notification.requestPermission();
-        if (result === 'granted') {
-          fb.innerHTML = '<div class="update-feedback ok" style="margin-top:8px;">Meldingen ingeschakeld ✓</div>';
-          setTimeout(openSettings, 1200);
-        } else {
-          fb.innerHTML = '<div class="update-feedback err" style="margin-top:8px;">Toestemming geweigerd.</div>';
-        }
+        if (await Notification.requestPermission() === 'granted') { openSettings(); return; }
+        fb.innerHTML = '<div class="update-feedback err" style="margin-top:8px;">Toestemming geweigerd.</div>';
       } catch (e) {
         fb.innerHTML = '<div class="update-feedback err" style="margin-top:8px;">Kan geen toestemming vragen.</div>';
       }
     });
   }
-  if (document.getElementById('notif-reset-btn')) {
-    document.getElementById('notif-reset-btn').addEventListener('click', function () {
-      try {
-        var n = new Notification('Prospero', { body: 'Meldingen werken correct! 🎉', tag: 'test' });
-        setTimeout(function () { try { n.close(); } catch (_) {} }, 4000);
-      } catch (_) {}
+  if (document.getElementById('notif-test-btn')) {
+    document.getElementById('notif-test-btn').addEventListener('click', function () {
+      notify('Prospero', 'Meldingen werken! 🎉', 'test').catch(function () { toast('Melding sturen is mislukt'); });
     });
   }
 
-  document.getElementById('link-goals').addEventListener('click',     openGoalsSettings);
-  document.getElementById('link-cats').addEventListener('click',      openCatsSettings);
-  document.getElementById('link-accounts').addEventListener('click',  openAccountsSettings);
-  document.getElementById('link-recurring').addEventListener('click', openRecurringSettings);
+  [['link-goals', openGoalsSettings], ['link-cats', openCatsSettings], ['link-accounts', openAccountsSettings],
+   ['link-recurring', openRecurringSettings], ['link-reminder', openReminderSettings]].forEach(function (l) {
+    var el = document.getElementById(l[0]);
+    el.addEventListener('click', function () { l[1](); });
+    el.addEventListener('keydown', function (e) { if (e.key === 'Enter') l[1](); });
+  });
 
+  if (_update) document.getElementById('show-upd-btn').addEventListener('click', openUpdate);
   document.getElementById('check-upd-btn').addEventListener('click', async function () {
-    var btn = document.getElementById('check-upd-btn');
-    var fb  = document.getElementById('upd-feedback');
-    if (updateWaiting) { applyUpdate(); return; }
+    var btn = this, fb = document.getElementById('upd-feedback');
     btn.textContent = 'Bezig…'; btn.disabled = true; fb.innerHTML = '';
-    var result = await checkUpdate();
-    if (result === 'available') {
-      updateWaiting = true;
-      btn.textContent = 'Herladen om te installeren'; btn.disabled = false;
-      fb.innerHTML = '<div class="update-feedback ok" style="margin-top:12px;">Update gedownload! Tik nogmaals om te herladen.</div>';
-    } else if (result === 'uptodate') {
-      btn.textContent = 'Controleren op updates'; btn.disabled = false;
-      fb.innerHTML = '<div class="update-feedback ok" style="margin-top:12px;">Je hebt de nieuwste versie (' + APP_VERSION + ') ✓</div>';
-    } else if (result === 'nosw') {
-      btn.textContent = 'Controleren op updates'; btn.disabled = false;
-      fb.innerHTML = '<div class="update-feedback err" style="margin-top:12px;">Updates werken alleen via GitHub Pages, niet via een lokaal bestand.</div>';
-    } else {
-      btn.textContent = 'Controleren op updates'; btn.disabled = false;
-      fb.innerHTML = '<div class="update-feedback err" style="margin-top:12px;">Geen verbinding. Probeer het later opnieuw.</div>';
-    }
+    var result = await checkForUpdate();
+    if (document.getElementById('check-upd-btn') !== btn) return; // intussen een ander scherm geopend
+    if (result === 'available') { openUpdate(); return; }
+    btn.textContent = 'Controleer op updates'; btn.disabled = false;
+    var MSG = {
+      uptodate: 'Je hebt de nieuwste versie ✓',
+      offline:  'Geen internet. Probeer het later opnieuw.',
+      error:    'De controle is mislukt. Probeer het later opnieuw.',
+      dev:      'Dit is een ontwikkelversie. Updates werken alleen op de gepubliceerde app.',
+    };
+    fb.innerHTML = '<div class="update-feedback ' + (result === 'uptodate' ? 'ok' : 'err') + '">' + MSG[result] + '</div>';
   });
 
   document.getElementById('export-btn').addEventListener('click', async function () {
-    var btn = document.getElementById('export-btn');
-    btn.textContent = 'Bezig…'; btn.disabled = true;
-    try {
-      var txs  = await getAllTxs();
-      var data = JSON.stringify({ version: APP_VERSION, exported: new Date().toISOString(), transactions: txs }, null, 2);
-      var blob = new Blob([data], { type: 'application/json' });
-      var url  = URL.createObjectURL(blob);
-      var a    = document.createElement('a');
-      a.href = url; a.download = 'budget-backup-' + todayISO() + '.json';
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (_) {}
-    btn.textContent = 'Exporteer data'; btn.disabled = false;
+    if (await exportBackup()) { await render(); openSettings(); }
   });
-
-  document.getElementById('export-csv-btn').addEventListener('click', async function () {
-    var btn = document.getElementById('export-csv-btn');
-    btn.textContent = 'Bezig…'; btn.disabled = true;
-    try {
-      var txs    = await getAllTxs();
-      var catMap = getCatMap();
-      var TYPE_NL = { expense: 'Uitgave', income: 'Inkomst', transfer: 'Overschrijving' };
-      var rows = [['Datum', 'Type', 'Categorie', 'Omschrijving', 'Bedrag'].join(';')];
-      txs.sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (t) {
-        var parts   = (t.date || '').split('-');
-        var dateFmt = parts.length === 3 ? parts[2] + '/' + parts[1] + '/' + parts[0] : (t.date || '');
-        var typeStr = TYPE_NL[t.type || 'expense'] || t.type;
-        var cat     = catMap[t.cat] ? catMap[t.cat].label : (t.cat || '');
-        var desc    = (t.desc || '').replace(/"/g, '""');
-        var amt     = t.amount.toFixed(2).replace('.', ',');
-        rows.push([dateFmt, typeStr, '"' + cat + '"', '"' + desc + '"', amt].join(';'));
-      });
-      var csv  = '﻿' + rows.join('\r\n'); // BOM for Excel nl-BE
-      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      var url  = URL.createObjectURL(blob);
-      var a    = document.createElement('a');
-      a.href = url; a.download = 'budget-' + todayISO() + '.csv';
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (_) {}
-    btn.textContent = 'Exporteer als CSV'; btn.disabled = false;
+  document.getElementById('export-csv-btn').addEventListener('click', function () {
+    exportCSV().catch(function () { toast('Exporteren is mislukt'); });
   });
-
   document.getElementById('import-btn').addEventListener('click', function () {
     document.getElementById('import-file').click();
   });
-
-  document.getElementById('import-file').addEventListener('change', function (e) {
+  document.getElementById('import-file').addEventListener('change', async function (e) {
     var file = e.target.files[0];
     if (!file) return;
-    var reader = new FileReader();
-    reader.onload = function (ev) {
-      var preview = document.getElementById('import-preview');
-      try {
-        var parsed = JSON.parse(ev.target.result);
-        if (!parsed.transactions || !Array.isArray(parsed.transactions)) throw new Error();
-        var txs = parsed.transactions, count = txs.length;
-        var dates = txs.map(function (t) { return t.date; }).filter(Boolean).sort();
-        var range = dates.length ? dates[0] + ' t/m ' + dates[dates.length - 1] : '—';
-        preview.innerHTML =
-          '<div style="margin-top:16px;padding:14px;background:var(--bg);border:1px solid var(--border);border-radius:14px;">' +
-            '<div style="font-size:14px;margin-bottom:12px;">' +
-              '<strong>' + count + ' transacties</strong><br>' +
-              '<span style="color:var(--muted);font-size:13px;">' + range + '</span>' +
-            '</div>' +
-            '<button class="btn-ghost" id="merge-btn" style="margin-bottom:8px;">Samenvoegen</button>' +
-            '<button class="btn-danger" id="replace-btn">Vervangen</button>' +
-            '<div id="import-fb"></div>' +
-          '</div>';
-        document.getElementById('merge-btn').addEventListener('click', async function () {
-          await _doImport(txs, false);
-        });
-        document.getElementById('replace-btn').addEventListener('click', function () {
-          document.getElementById('import-fb').innerHTML =
-            '<div style="margin-top:10px;padding:12px;background:var(--danger-t);border-radius:10px;font-size:13px;color:var(--danger);text-align:center;">Alle bestaande transacties worden gewist. Doorgaan?</div>' +
-            '<button class="btn-danger" id="confirm-replace" style="margin-top:8px;">Ja, vervangen</button>' +
-            '<button class="btn-ghost" id="cancel-replace" style="margin-top:8px;">Annuleren</button>';
-          document.getElementById('confirm-replace').addEventListener('click', async function () { await _doImport(txs, true); });
-          document.getElementById('cancel-replace').addEventListener('click', function () { document.getElementById('import-fb').innerHTML = ''; });
-        });
-      } catch (_) {
-        preview.innerHTML = '<div class="update-feedback err" style="margin-top:12px;">Ongeldig bestand.</div>';
-      }
-    };
-    reader.readAsText(file);
+    try { _previewImport(parseBackup(JSON.parse(await file.text()))); }
+    catch (_) {
+      document.getElementById('import-preview').innerHTML =
+        '<div class="update-feedback err">Dit is geen geldige Prospero-back-up.</div>';
+    }
     e.target.value = '';
   });
 
   showModal();
 }
 
-async function _doImport(txs, replace) {
-  var fb = document.getElementById('import-fb') || document.getElementById('import-preview');
+function _previewImport(backup) {
+  var d     = backup.data;
+  var dates = d.transactions.map(function (t) { return t.date; }).sort();
+  document.getElementById('import-preview').innerHTML =
+    '<div style="margin-top:16px;padding:14px;background:var(--bg);border:1px solid var(--border);border-radius:14px;">' +
+      '<div style="font-size:14px;line-height:1.5;">' +
+        '<strong>' + d.transactions.length + ' transacties</strong>' +
+        (dates.length ? '<br><span style="color:var(--muted);">' + dates[0] + ' t/m ' + dates[dates.length - 1] + '</span>' : '') +
+        '<br><span style="color:var(--muted);">' + (backup.full
+          ? 'Doelstellingen: ' + d.goals.length + ' · eigen categorieën: ' + d.categories.length + ' · rekeningen: ' + d.accounts.length + ' · domicilieringen: ' + d.recurring.length
+          : 'Oude back-up: bevat alleen transacties') + '</span>' +
+        (backup.skipped ? '<br><span style="color:var(--danger);">' + backup.skipped + ' onleesbare transacties worden overgeslagen</span>' : '') +
+      '</div>' +
+      '<button class="btn-ghost" id="merge-btn">Samenvoegen met wat er al staat</button>' +
+      '<button class="btn-danger" id="replace-btn">Alles vervangen</button>' +
+      '<div id="import-fb"></div>' +
+    '</div>';
+
+  document.getElementById('merge-btn').addEventListener('click', function () { _doImport(backup, false); });
+  document.getElementById('replace-btn').addEventListener('click', function () {
+    document.getElementById('import-fb').innerHTML =
+      '<div style="margin-top:10px;padding:12px;background:var(--danger-t);border-radius:10px;font-size:13px;color:var(--danger);text-align:center;">' +
+        (backup.full ? 'Al je huidige gegevens worden gewist.' : 'Al je huidige transacties worden gewist.') + ' Doorgaan?</div>' +
+      '<button class="btn-danger" id="confirm-replace">Ja, vervangen</button>' +
+      '<button class="btn-ghost" id="cancel-replace">Annuleren</button>';
+    document.getElementById('confirm-replace').addEventListener('click', function () { _doImport(backup, true); });
+    document.getElementById('cancel-replace').addEventListener('click', function () { document.getElementById('import-fb').innerHTML = ''; });
+  });
+}
+
+async function _doImport(backup, replace) {
   try {
-    if (replace) await clearAllTxs();
-    await bulkAddTxs(txs);
+    var cur  = await readAllData();
+    var data = !replace ? mergeData(cur, backup.data)
+      : (backup.full ? backup.data : Object.assign({}, cur, { transactions: backup.data.transactions }));
+    await replaceAllData(data);
+    try {
+      ['nospend', 'rollover'].forEach(function (k) {
+        var key = k === 'nospend' ? 'prospero_nospend' : 'budget_rollover';
+        if (!backup.full) return;
+        localStorage.setItem(key, JSON.stringify(Object.assign(replace ? {} : _readJSON(key), backup.settings[k])));
+      });
+      if (backup.exported && !localStorage.getItem('prospero_last_backup')) localStorage.setItem('prospero_last_backup', backup.exported);
+    } catch (_) {}
+    await loadState();
     closeModal();
+    toast('Back-up teruggezet');
     await render();
-  } catch (_) {
-    if (fb) fb.innerHTML = '<div class="update-feedback err" style="margin-top:12px;">Import mislukt.</div>';
+  } catch (e) {
+    console.warn('import:', e);
+    document.getElementById('import-fb').innerHTML =
+      '<div class="update-feedback err">Terugzetten is mislukt. Je gegevens zijn niet gewijzigd.</div>';
   }
+}
+
+// ── Dagelijkse herinnering ────────────────────────────────────────────────────
+function openReminderSettings() {
+  document.getElementById('mcontent').innerHTML =
+    _backBtn() +
+    '<h2 class="mtitle">Dagelijkse herinnering</h2>' +
+    '<div class="field"><div class="field-lbl">Tijdstip</div><input class="form-in" type="time" id="rem-time" value="20:00"></div>' +
+    '<button class="btn-primary" id="rem-btn">Zet in mijn agenda</button>' +
+    '<p class="hint">Je krijgt een agendabestand dat elke dag op dit uur een melding geeft. Open het en kies "Voeg toe".</p>' +
+    '<p class="hint">Liever zonder agenda? Maak in de app Herinneringen een herinnering "Uitgaven ingeven" en laat die dagelijks herhalen.</p>';
+  document.getElementById('back-btn').addEventListener('click', openSettings);
+  document.getElementById('rem-btn').addEventListener('click', function () {
+    var time = document.getElementById('rem-time').value || '20:00';
+    var url  = location.href.split('#')[0];
+    saveFile('prospero-herinnering.ics', buildReminderICS(time, todayISO(), url), 'text/calendar')
+      .catch(function () { toast('Bestand maken is mislukt'); });
+  });
+}
+
+// ── Lijstscherm: tik op een rij om te bewerken ────────────────────────────────
+function _renderList(title, rows, emptyText, addText, onOpen, onAdd) {
+  document.getElementById('mcontent').innerHTML =
+    _backBtn() + '<h2 class="mtitle">' + title + '</h2>' +
+    (rows.length ? '' : '<div style="text-align:center;color:var(--muted);padding:20px 0;font-size:14px;">' + emptyText + '</div>') +
+    rows.map(function (r, i) {
+      return '<button class="settings-item" data-i="' + i + '" type="button">' +
+        '<div><div class="settings-item-label">' + r.label + '</div><div class="settings-item-sub">' + r.sub + '</div></div>' +
+        (r.right || '<span style="color:var(--subtle);">›</span>') + '</button>';
+    }).join('') +
+    '<button class="btn-primary" id="add-item-btn" style="margin-top:16px;">' + addText + '</button>';
+  document.getElementById('back-btn').addEventListener('click', openSettings);
+  document.getElementById('add-item-btn').addEventListener('click', onAdd);
+  document.querySelectorAll('#mcontent .settings-item').forEach(function (b) {
+    b.addEventListener('click', function () { onOpen(Number(b.dataset.i)); });
+  });
+  document.getElementById('msheet').scrollTop = 0;
 }
 
 // ── Goals settings ────────────────────────────────────────────────────────────
-function openGoalsSettings() {
-  async function refresh() {
-    var goals  = await getAllRecords('goals');
-    var catMap = getCatMap();
-    document.getElementById('mcontent').innerHTML =
-      _backBtn(openSettings) +
-      '<h2 class="mtitle">Doelstellingen</h2>' +
-      (goals.length === 0 ? '<div style="text-align:center;color:var(--muted);padding:20px 0;font-size:14px;">Nog geen doelstellingen.</div>' : '') +
-      goals.map(function (g) {
-        var typeLabels = { category: 'Categorie', total: 'Maandtotaal', savings: 'Sparen', period: 'Periode' };
-        var catName = g.catId && catMap[g.catId] ? catMap[g.catId].label : '';
-        return '<div class="settings-item">' +
-          '<div><div class="settings-item-label">' + esc(g.label) + '</div>' +
-          '<div class="settings-item-sub">' + (typeLabels[g.type] || g.type) + (catName ? ' · ' + catName : '') + ' · ' + eur(g.amount) + '</div></div>' +
-          '<button class="icon-btn-sm del-goal" data-id="' + g.id + '">🗑</button>' +
-        '</div>';
-      }).join('') +
-      '<button class="btn-primary" id="add-goal-btn" style="margin-top:16px;">+ Doelstelling toevoegen</button>';
+var GOAL_TYPES = { total: 'Totaal maandbudget', category: 'Budget per categorie', savings: 'Sparen per maand', period: 'Budget voor een periode' };
 
-    document.getElementById('back-btn').addEventListener('click', openSettings);
-    document.querySelectorAll('.del-goal').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        await delRecord('goals', Number(this.dataset.id));
-        refresh();
-      });
-    });
-    document.getElementById('add-goal-btn').addEventListener('click', function () { openAddGoal(refresh); });
-  }
-  refresh();
+async function openGoalsSettings() {
+  var goals = await getAllRecords('goals');
+  _renderList('Doelstellingen', goals.map(function (g) {
+    return { label: esc(g.label), sub: GOAL_TYPES[g.type] + (g.type === 'category' ? ' · ' + esc(catById(g.catId).label) : '') + ' · ' + eur(g.amount) };
+  }), 'Nog geen doelstellingen.', '+ Doelstelling toevoegen',
+  function (i) { openGoalForm(goals[i]); }, function () { openGoalForm(null); });
 }
 
-function openAddGoal(onSave) {
-  var goalType = 'total';
+function openGoalForm(goal) {
+  var g = Object.assign({ type: 'total', label: '', amount: '', catId: null, dateFrom: '', dateTo: '', active: true }, goal);
 
-  function buildForm(savedLabel, savedAmt) {
-    savedLabel = savedLabel || '';
-    savedAmt   = savedAmt   || '';
-    var catList = getCatList();
-    var typeOpts = [
-      { v: 'total',    l: 'Totaal maandbudget' },
-      { v: 'category', l: 'Per categorie' },
-      { v: 'savings',  l: 'Spaardoelstelling' },
-      { v: 'period',   l: 'Periode' },
-    ];
-
+  function build() {
     document.getElementById('mcontent').innerHTML =
-      _backBtn(openGoalsSettings) +
-      '<h2 class="mtitle">Doelstelling toevoegen</h2>' +
-      '<div class="field"><div class="field-lbl">Type</div>' +
-        '<select class="form-in" id="goal-type">' +
-          typeOpts.map(function (o) { return '<option value="' + o.v + '"' + (o.v === goalType ? ' selected' : '') + '>' + o.l + '</option>'; }).join('') +
-        '</select></div>' +
-      '<div class="field"><div class="field-lbl">Label</div>' +
-        '<input class="form-in" type="text" id="goal-label" placeholder="Bijv. Boodschappen" maxlength="40" value="' + esc(savedLabel) + '"></div>' +
-      (goalType === 'category'
-        ? '<div class="field"><div class="field-lbl">Categorie</div>' +
-            '<select class="form-in" id="goal-cat">' +
-              catList.map(function (c) { return '<option value="' + c.id + '">' + c.emoji + ' ' + c.label + '</option>'; }).join('') +
-            '</select></div>'
+      _backBtn() +
+      '<h2 class="mtitle">Doelstelling ' + (goal ? 'bewerken' : 'toevoegen') + '</h2>' +
+      '<div class="field"><div class="field-lbl">Type</div><select class="form-in" id="goal-type">' +
+        Object.keys(GOAL_TYPES).map(function (t) { return '<option value="' + t + '"' + (t === g.type ? ' selected' : '') + '>' + GOAL_TYPES[t] + '</option>'; }).join('') +
+      '</select></div>' +
+      '<div class="field"><div class="field-lbl">Naam</div>' +
+        '<input class="form-in" type="text" id="goal-label" placeholder="Bijv. boodschappen" maxlength="40" value="' + esc(g.label) + '"></div>' +
+      (g.type === 'category'
+        ? '<div class="field"><div class="field-lbl">Categorie</div><select class="form-in" id="goal-cat">' +
+            getCatList().filter(function (c) { return !c.archived || c.id === g.catId; }).map(function (c) {
+              return '<option value="' + c.id + '"' + (c.id === g.catId ? ' selected' : '') + '>' + esc(c.emoji + ' ' + c.label) + '</option>';
+            }).join('') + '</select></div>'
         : '') +
       '<div class="field"><div class="field-lbl">Bedrag (€)</div>' +
-        '<input class="form-in" type="number" id="goal-amount" inputmode="decimal" step="0.01" min="0" placeholder="0.00" value="' + savedAmt + '"></div>' +
-      (goalType === 'period'
-        ? '<div class="field"><div class="field-lbl">Van datum</div><input class="form-in" type="date" id="goal-from"></div>' +
-          '<div class="field"><div class="field-lbl">Tot datum</div><input class="form-in" type="date" id="goal-to"></div>'
+        '<input class="form-in" type="number" id="goal-amount" inputmode="decimal" step="0.01" min="0" placeholder="0,00" value="' + esc(g.amount) + '"></div>' +
+      (g.type === 'period'
+        ? '<div class="field"><div class="field-lbl">Van</div><input class="form-in" type="date" id="goal-from" value="' + esc(g.dateFrom || '') + '"></div>' +
+          '<div class="field"><div class="field-lbl">Tot en met</div><input class="form-in" type="date" id="goal-to" value="' + esc(g.dateTo || '') + '"></div>'
         : '') +
-      '<button class="btn-primary" id="save-goal-btn">Opslaan</button>';
+      '<div class="form-err" id="form-err" role="alert"></div>' +
+      '<button class="btn-primary" id="save-goal-btn">Opslaan</button>' +
+      (goal ? '<button class="btn-danger" id="del-btn">Verwijderen</button>' : '');
+
+    function read() {
+      function v(id, d) { var el = document.getElementById(id); return el ? el.value : d; }
+      g.label = v('goal-label', '').trim(); g.amount = v('goal-amount', ''); g.catId = v('goal-cat', g.catId);
+      g.dateFrom = v('goal-from', g.dateFrom); g.dateTo = v('goal-to', g.dateTo);
+    }
 
     document.getElementById('back-btn').addEventListener('click', openGoalsSettings);
-
-    document.getElementById('goal-type').addEventListener('change', function () {
-      var lbl = document.getElementById('goal-label').value;
-      var amt = document.getElementById('goal-amount').value;
-      goalType = this.value;
-      buildForm(lbl, amt);
-    });
-
+    document.getElementById('goal-type').addEventListener('change', function () { read(); g.type = this.value; build(); });
     document.getElementById('save-goal-btn').addEventListener('click', async function () {
-      var label  = document.getElementById('goal-label').value.trim();
-      var amount = parseFloat(document.getElementById('goal-amount').value.replace(',', '.'));
-      if (!label)              { document.getElementById('goal-label').focus();  return; }
-      if (!amount || amount <= 0) { document.getElementById('goal-amount').focus(); return; }
-
-      var catId = null;
-      if (goalType === 'category') catId = document.getElementById('goal-cat').value;
-
-      var dateFrom = null, dateTo = null;
-      if (goalType === 'period') {
-        dateFrom = document.getElementById('goal-from').value;
-        dateTo   = document.getElementById('goal-to').value;
-        if (!dateFrom || !dateTo) return;
-      }
-
-      await addRecord('goals', { label: label, type: goalType, catId: catId, amount: amount,
-        period: goalType === 'period' ? 'custom' : 'monthly', dateFrom: dateFrom, dateTo: dateTo, active: true });
-
+      read();
+      var amount = parseAmount(g.amount), err = '';
+      if (!g.label) err = 'Geef een naam.';
+      else if (!(amount > 0)) err = 'Vul een bedrag in.';
+      else if (g.type === 'period' && !(g.dateFrom && g.dateTo && g.dateFrom <= g.dateTo)) err = 'Kies een geldige periode.';
+      if (err) { document.getElementById('form-err').textContent = err; return; }
+      var rec = Object.assign({}, g, { amount: amount, catId: g.type === 'category' ? g.catId : null,
+        period: g.type === 'period' ? 'custom' : 'monthly',
+        dateFrom: g.type === 'period' ? g.dateFrom : null, dateTo: g.type === 'period' ? g.dateTo : null });
+      await putRecord('goals', rec);
+      await render();
       openGoalsSettings();
     });
+    _wireDelete('del-btn', async function () { await delRecord('goals', goal.id); await render(); openGoalsSettings(); });
   }
-  buildForm();
+  build();
 }
 
 // ── Categories settings ───────────────────────────────────────────────────────
 function openCatsSettings() {
-  async function refresh() {
-    var userCatRecs = await getAllRecords('categories');
-    document.getElementById('mcontent').innerHTML =
-      _backBtn(openSettings) +
-      '<h2 class="mtitle">Categorieën</h2>' +
-      '<p class="field-lbl" style="margin-bottom:12px;">Ingebouwd</p>' +
-      '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;">' +
-        CATS.map(function (c) {
-          return '<div style="display:flex;align-items:center;gap:5px;padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;font-size:13px;">' +
-            c.emoji + ' ' + esc(c.label) + '</div>';
-        }).join('') +
-      '</div>' +
-      (userCatRecs.length
-        ? '<p class="field-lbl" style="margin-bottom:12px;">Eigen</p>' +
-          userCatRecs.map(function (c) {
-            return '<div class="settings-item">' +
-              '<div style="display:flex;align-items:center;gap:10px;">' +
-                '<span style="font-size:22px;">' + esc(c.emoji) + '</span>' +
-                '<div><div class="settings-item-label">' + esc(c.label) + '</div>' +
-                '<div class="settings-item-sub" style="display:flex;align-items:center;gap:5px;">' +
-                  '<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' + esc(c.color) + '"></span>' +
-                  esc(c.color) + '</div></div>' +
-              '</div>' +
-              '<button class="icon-btn-sm del-cat" data-dbid="' + c.id + '">🗑</button>' +
-            '</div>';
-          }).join('')
-        : '') +
-      '<button class="btn-primary" id="add-cat-btn" style="margin-top:16px;">+ Categorie toevoegen</button>';
+  var own = _userCats.filter(function (c) { return !c.archived; });
+  _renderList('Categorieën', own.map(function (c) {
+    return { label: esc(c.emoji) + ' ' + esc(c.label), sub: 'Eigen categorie',
+             right: '<span style="width:14px;height:14px;border-radius:50%;background:' + esc(c.color) + '"></span>' };
+  }), 'Nog geen eigen categorieën.', '+ Categorie toevoegen',
+  function (i) { openCatForm(own[i]); }, function () { openCatForm(null); });
 
-    document.getElementById('back-btn').addEventListener('click', openSettings);
-    document.querySelectorAll('.del-cat').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var dbId = Number(this.dataset.dbid);
-        await delRecord('categories', dbId);
-        _userCats = _userCats.filter(function (c) { return c.dbId !== dbId; });
-        refresh();
-      });
-    });
-    document.getElementById('add-cat-btn').addEventListener('click', openAddCat);
-  }
-  refresh();
+  document.querySelector('#mcontent .mtitle').insertAdjacentHTML('afterend',
+    '<p class="field-lbl">Ingebouwd</p><div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px;">' +
+      CATS.map(function (c) {
+        return '<div style="padding:6px 10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;font-size:13px;">' + c.emoji + ' ' + esc(c.label) + '</div>';
+      }).join('') + '</div><p class="field-lbl">Eigen</p>');
 }
 
-function openAddCat() {
-  var selColor = CAT_COLORS[0];
-
+function openCatForm(cat) {
+  var selColor = cat ? cat.color : CAT_COLORS[0];
   document.getElementById('mcontent').innerHTML =
-    _backBtn(openCatsSettings) +
-    '<h2 class="mtitle">Categorie toevoegen</h2>' +
+    _backBtn() +
+    '<h2 class="mtitle">Categorie ' + (cat ? 'bewerken' : 'toevoegen') + '</h2>' +
     '<div class="field"><div class="field-lbl">Naam</div>' +
-      '<input class="form-in" type="text" id="cat-label" placeholder="Bijv. Sport" maxlength="20"></div>' +
+      '<input class="form-in" type="text" id="cat-label" placeholder="Bijv. sport" maxlength="20" value="' + esc(cat ? cat.label : '') + '"></div>' +
     '<div class="field"><div class="field-lbl">Emoji</div>' +
-      '<input class="form-in" type="text" id="cat-emoji" placeholder="🏃" maxlength="4" style="font-size:24px;text-align:center;"></div>' +
-    '<div class="field"><div class="field-lbl">Kleur</div>' +
-      '<div class="color-grid">' +
-        CAT_COLORS.map(function (col) {
-          return '<div class="color-swatch' + (col === selColor ? ' sel' : '') + '" style="background:' + col + '" data-color="' + col + '"></div>';
-        }).join('') +
-      '</div></div>' +
-    '<button class="btn-primary" id="save-cat-btn">Opslaan</button>';
+      '<input class="form-in" type="text" id="cat-emoji" placeholder="🏃" maxlength="8" style="font-size:24px;text-align:center;" value="' + esc(cat ? cat.emoji : '') + '"></div>' +
+    '<div class="field"><div class="field-lbl">Kleur</div><div class="color-grid">' +
+      CAT_COLORS.map(function (col) {
+        return '<div class="color-swatch' + (col === selColor ? ' sel' : '') + '" style="background:' + col + '" data-color="' + col + '"></div>';
+      }).join('') + '</div></div>' +
+    '<div class="form-err" id="form-err" role="alert"></div>' +
+    '<button class="btn-primary" id="save-cat-btn">Opslaan</button>' +
+    (cat ? '<button class="btn-danger" id="del-btn">Verwijderen</button>' +
+      '<p class="hint">Oude transacties houden deze categorie. Je kunt ze alleen niet meer kiezen.</p>' : '');
 
   document.getElementById('back-btn').addEventListener('click', openCatsSettings);
-
   document.querySelectorAll('.color-swatch').forEach(function (sw) {
     sw.addEventListener('click', function () {
-      selColor = this.dataset.color;
-      document.querySelectorAll('.color-swatch').forEach(function (s) { s.classList.remove('sel'); });
-      this.classList.add('sel');
+      selColor = sw.dataset.color;
+      document.querySelectorAll('.color-swatch').forEach(function (s) { s.classList.toggle('sel', s === sw); });
     });
   });
-
   document.getElementById('save-cat-btn').addEventListener('click', async function () {
     var label = document.getElementById('cat-label').value.trim();
     var emoji = document.getElementById('cat-emoji').value.trim();
-    if (!label) { document.getElementById('cat-label').focus(); return; }
-    if (!emoji) { document.getElementById('cat-emoji').focus(); return; }
-
-    var dbId = await addRecord('categories', { label: label, emoji: emoji, color: selColor });
-    _userCats.push({ id: 'u_' + dbId, dbId: dbId, label: label, emoji: emoji, color: selColor });
-    openCatsSettings();
+    var taken = getActiveCatList().some(function (c) { return c.label.toLowerCase() === label.toLowerCase() && (!cat || c.id !== cat.id); });
+    if (!label || !emoji || taken) {
+      document.getElementById('form-err').textContent = taken ? 'Deze categorie bestaat al.' : 'Vul een naam en een emoji in.';
+      return;
+    }
+    var rec = { label: label, emoji: emoji, color: selColor };
+    if (cat) rec.id = cat.dbId;
+    await putRecord('categories', rec);
+    await loadState(); await render(); openCatsSettings();
+  });
+  _wireDelete('del-btn', async function () {
+    var data = await readAllData();
+    var used = data.transactions.concat(data.recurring).some(function (t) { return t.cat === cat.id; }) ||
+               data.goals.some(function (g) { return g.catId === cat.id; });
+    // In gebruik? Dan archiveren, zodat oude cijfers blijven kloppen.
+    if (used) await putRecord('categories', { id: cat.dbId, label: cat.label, emoji: cat.emoji, color: cat.color, archived: true });
+    else await delRecord('categories', cat.dbId);
+    await loadState(); await render(); openCatsSettings();
   });
 }
 
 // ── Accounts settings ─────────────────────────────────────────────────────────
-function openAccountsSettings() {
-  async function refresh() {
-    var accs  = await getAllRecords('accounts');
-    var allTx = await getAllTxs();
-    _accounts = accs;
-
-    document.getElementById('mcontent').innerHTML =
-      _backBtn(openSettings) +
-      '<h2 class="mtitle">Rekeningen</h2>' +
-      (accs.length === 0 ? '<div style="text-align:center;color:var(--muted);padding:20px 0;font-size:14px;">Geen rekeningen gevonden.</div>' : '') +
-      accs.map(function (a) {
-        var bal     = _calcAccountBalance(a, allTx);
-        var balCol  = bal >= 0 ? '#22C55E' : 'var(--danger)';
-        var typeStr = a.type === 'zicht' ? 'Zichtrekening' : 'Spaarrekening';
-        return '<div class="settings-item">' +
-          '<div><div class="settings-item-label">' + esc(a.name) + '</div>' +
-            '<div class="settings-item-sub">' + typeStr + '</div></div>' +
-          '<div style="display:flex;align-items:center;gap:10px;">' +
-            '<span style="font-weight:700;font-size:15px;color:' + balCol + ';white-space:nowrap;">' + eur(bal) + '</span>' +
-            (a.type !== 'zicht' ? '<button class="icon-btn-sm del-acc" data-id="' + a.id + '">🗑</button>' : '') +
-          '</div>' +
-        '</div>';
-      }).join('') +
-      '<button class="btn-primary" id="add-acc-btn" style="margin-top:16px;">+ Spaarrekening toevoegen</button>';
-
-    document.getElementById('back-btn').addEventListener('click', openSettings);
-    document.querySelectorAll('.del-acc').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        var accId = Number(this.dataset.id);
-        var acc   = _accounts.find(function (a) { return a.id === accId; });
-        if (acc) {
-          var allTx = await getAllTxs();
-          var bal   = _calcAccountBalance(acc, allTx);
-          if (bal > 0) {
-            var row = this.closest('.settings-item');
-            if (row && !row.querySelector('.acc-err')) {
-              var err = document.createElement('div');
-              err.className = 'acc-err';
-              err.style.cssText = 'color:var(--danger);font-size:12px;margin-top:4px;';
-              err.textContent = 'Verplaats eerst het saldo (' + eur(bal) + ') voor je deze rekening verwijdert.';
-              row.appendChild(err);
-            }
-            return;
-          }
-        }
-        await delRecord('accounts', accId);
-        _accounts = _accounts.filter(function (a) { return a.id !== accId; });
-        refresh();
-      });
-    });
-    document.getElementById('add-acc-btn').addEventListener('click', openAddAccount);
-  }
-  refresh();
+async function openAccountsSettings() {
+  var allTx = await getAllTxs();
+  var accs  = _accounts.slice();
+  _renderList('Rekeningen', accs.map(function (a) {
+    var known = hasKnownBalance(a);
+    var bal   = calcAccountBalance(a, allTx, todayISO());
+    return { label: esc(a.name), sub: a.type === 'zicht' ? 'Zichtrekening' : 'Spaarrekening',
+             right: '<span style="font-weight:700;font-size:15px;white-space:nowrap;color:' +
+               (!known ? 'var(--accent)' : bal >= 0 ? '#22C55E' : 'var(--danger)') + '">' + (known ? eur(bal) : 'Saldo instellen') + '</span>' };
+  }), 'Geen rekeningen gevonden.', '+ Spaarrekening toevoegen',
+  function (i) { openAccountForm(accs[i], true); }, function () { openAccountForm(null, true); });
 }
 
-function _calcAccountBalance(account, allTxs) {
-  var bal = account.startBalance || 0;
-  if (account.type === 'zicht') {
-    allTxs.forEach(function (t) {
-      if (t.type === 'income')   bal += t.amount;
-      else if ((t.type || 'expense') === 'expense') bal -= t.amount;
-      else if (t.type === 'transfer') {
-        if (t.fromAccountId === account.id) bal -= t.amount;
-        if (t.toAccountId   === account.id) bal += t.amount;
-      }
-    });
-  } else {
-    allTxs.forEach(function (t) {
-      if (t.type === 'transfer') {
-        if (t.fromAccountId === account.id) bal -= t.amount;
-        if (t.toAccountId   === account.id) bal += t.amount;
-      }
-    });
-  }
-  return bal;
-}
+async function openAccountForm(acc, fromSettings) {
+  var allTx = await getAllTxs();
+  var today = todayISO();
+  var known = acc && hasKnownBalance(acc);
+  var bal   = acc ? calcAccountBalance(acc, allTx, today) : 0;
+  var canBook = known && acc.type === 'zicht';
 
-function openAddAccount() {
   document.getElementById('mcontent').innerHTML =
-    _backBtn(openAccountsSettings) +
-    '<h2 class="mtitle">Spaarrekening toevoegen</h2>' +
+    (fromSettings ? _backBtn() : '') +
+    '<h2 class="mtitle">' + (acc ? esc(acc.name) : 'Spaarrekening toevoegen') + '</h2>' +
+    (known ? '<p class="hint" style="margin:-12px 0 16px;">Volgens Prospero: <strong>' + eur(bal) + '</strong></p>' : '') +
     '<div class="field"><div class="field-lbl">Naam</div>' +
-      '<input class="form-in" type="text" id="acc-name" placeholder="Bijv. BNP Spaarrekening" maxlength="40"></div>' +
-    '<div class="field"><div class="field-lbl">Huidig saldo (€)</div>' +
-      '<input class="form-in" type="number" id="acc-balance" inputmode="decimal" step="0.01" placeholder="0.00"></div>' +
-    '<button class="btn-primary" id="save-acc-btn">Opslaan</button>';
+      '<input class="form-in" type="text" id="acc-name" placeholder="Bijv. spaarboekje" maxlength="40" value="' + esc(acc ? acc.name : '') + '"></div>' +
+    '<div class="field"><div class="field-lbl">Saldo bij je bank vandaag (€)</div>' +
+      '<input class="form-in" type="number" id="acc-balance" step="0.01" placeholder="0,00" value="' + (known ? bal : '') + '"></div>' +
+    '<div class="form-err" id="form-err" role="alert"></div>' +
+    '<button class="btn-primary" id="save-acc-btn">Opslaan</button>' +
+    (canBook ? '<button class="btn-ghost" id="book-diff-btn" hidden></button>' : '') +
+    (acc ? '<p class="hint" id="acc-hint">' + (known
+        ? 'Kijk in je bankapp en vul het echte saldo in. Zo zie je of je iets vergeten bent.'
+        : 'Vul in wat er nu op je rekening staat. Je vroegere uitgaven in Prospero blijven kloppen.') + '</p>' : '') +
+    (acc && acc.type === 'spaar' ? '<button class="btn-danger" id="del-btn">Verwijderen</button>' : '');
 
-  document.getElementById('back-btn').addEventListener('click', openAccountsSettings);
-  document.getElementById('save-acc-btn').addEventListener('click', async function () {
-    var name    = document.getElementById('acc-name').value.trim();
-    var balance = parseFloat(document.getElementById('acc-balance').value.replace(',', '.')) || 0;
-    if (!name) { document.getElementById('acc-name').focus(); return; }
-    var id = await addRecord('accounts', { name: name, type: 'spaar', startBalance: balance });
-    _accounts.push({ id: id, name: name, type: 'spaar', startBalance: balance });
-    openAccountsSettings();
+  var balIn = document.getElementById('acc-balance');
+  function diff() { var v = parseAmount(balIn.value); return isNaN(v) ? 0 : round2(v - bal); }
+  async function done() {
+    await loadState(); await render();
+    if (fromSettings) openAccountsSettings(); else closeModal();
+  }
+
+  if (fromSettings) document.getElementById('back-btn').addEventListener('click', openAccountsSettings);
+
+  if (canBook) balIn.addEventListener('input', function () {
+    var d = diff(), btn = document.getElementById('book-diff-btn');
+    btn.hidden = !d;
+    btn.textContent = 'Verschil van ' + eur(Math.abs(d)) + ' boeken als ' + (d < 0 ? 'uitgave' : 'inkomst');
+    document.getElementById('acc-hint').textContent = d
+      ? 'Er is ' + eur(Math.abs(d)) + ' verschil. "Opslaan" past alleen je saldo aan. Boeken telt het mee in deze maand.'
+      : 'Je saldo klopt met Prospero.';
   });
+
+  document.getElementById('save-acc-btn').addEventListener('click', async function () {
+    var name = document.getElementById('acc-name').value.trim();
+    var real = parseAmount(balIn.value);
+    if (!name || (isNaN(real) && balIn.value !== '')) { document.getElementById('form-err').textContent = 'Vul een naam en een geldig saldo in.'; return; }
+    var rec = Object.assign({ type: 'spaar', startBalance: 0 }, acc, { name: name });
+    if (!isNaN(real)) { rec.startBalance = startBalanceFor(rec, acc ? allTx : [], real, today); rec.balanceSet = true; }
+    await putRecord('accounts', rec);
+    await done();
+  });
+
+  if (canBook) document.getElementById('book-diff-btn').addEventListener('click', async function () {
+    var d = diff();
+    if (!d) return;
+    this.disabled = true;
+    await addTx({ amount: Math.abs(d), type: d < 0 ? 'expense' : 'income', cat: d < 0 ? 'overig' : 'inkomst', date: today,
+                  ym: today.slice(0, 7), desc: 'Saldocorrectie', ts: Date.now(), tags: [], correction: true });
+    await done();
+  });
+
+  _wireDelete('del-btn', async function () {
+    if (Math.abs(bal) > 0.004) {
+      document.getElementById('form-err').textContent = 'Schrijf eerst het saldo (' + eur(bal) + ') over naar een andere rekening.';
+      document.getElementById('del-btn').disabled = false;
+      return;
+    }
+    await delRecord('accounts', acc.id);
+    await done();
+  });
+  showModal();
 }
 
 // ── Recurring payments ────────────────────────────────────────────────────────
-function openRecurringSettings() {
-  async function refresh() {
-    var items  = await getAllRecords('recurring');
-    var catMap = getCatMap();
-    document.getElementById('mcontent').innerHTML =
-      _backBtn(openSettings) +
-      '<h2 class="mtitle">Domicilieringen</h2>' +
-      (items.length === 0 ? '<div style="text-align:center;color:var(--muted);padding:20px 0;font-size:14px;">Geen vaste betalingen.</div>' : '') +
-      items.map(function (item) {
-        var isInc = item.type === 'income';
-        var c     = isInc ? { emoji: '💰', label: 'Inkomst' } : (catMap[item.cat] || catMap['overig']);
-        var amtCol = isInc ? '#22C55E' : 'var(--fg)';
-        var amtPfx = isInc ? '+' : '-';
-        return '<div class="settings-item">' +
-          '<div><div class="settings-item-label">' + c.emoji + ' ' + esc(item.desc || c.label) + '</div>' +
-            '<div class="settings-item-sub" style="color:' + amtCol + '">' + amtPfx + eur(item.amount) + ' · dag ' + item.dayOfMonth + ' van de maand</div></div>' +
-          '<button class="icon-btn-sm del-rec" data-id="' + item.id + '">🗑</button>' +
-        '</div>';
-      }).join('') +
-      '<button class="btn-primary" id="add-rec-btn" style="margin-top:16px;">+ Vaste betaling toevoegen</button>';
-
-    document.getElementById('back-btn').addEventListener('click', openSettings);
-    document.querySelectorAll('.del-rec').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
-        await delRecord('recurring', Number(this.dataset.id));
-        refresh();
-      });
-    });
-    document.getElementById('add-rec-btn').addEventListener('click', openAddRecurring);
-  }
-  refresh();
+async function openRecurringSettings() {
+  var items = await getAllRecords('recurring');
+  _renderList('Domicilieringen', items.map(function (r) {
+    var isInc = r.type === 'income';
+    var c     = isInc ? { emoji: '💰', label: 'Inkomst' } : catById(r.cat);
+    return { label: esc(c.emoji) + ' ' + esc(r.desc || c.label), sub: (isInc ? '+' : '-') + eur(r.amount) + ' · dag ' + r.dayOfMonth + ' van de maand' };
+  }), 'Geen vaste betalingen.', '+ Vaste betaling toevoegen',
+  function (i) { openRecurringForm(items[i]); }, function () { openRecurringForm(null); });
 }
 
-function openAddRecurring() {
-  var selRecCat  = 'overig';
-  var recType    = 'expense';
-  var allCats    = getCatList();
+function openRecurringForm(item) {
+  var r = Object.assign({ type: 'expense', amount: '', cat: null, desc: '', dayOfMonth: '1' }, item);
+  var start = null; // null = zelf laten bepalen op basis van de dag
 
-  function buildRecForm() {
-    var isInc   = recType === 'income';
-    var catBtns = allCats.map(function (c) {
-      var short = c.label.length > 9 ? c.label.slice(0, 8) + '…' : c.label;
-      return '<button class="cat-btn' + (c.id === selRecCat ? ' sel' : '') +
-        '" data-cat="' + c.id + '" type="button">' +
-        '<span class="emo">' + c.emoji + '</span>' +
-        '<span>' + short + '</span>' +
-      '</button>';
-    }).join('');
-
+  function build() {
+    var isInc = r.type === 'income';
     document.getElementById('mcontent').innerHTML =
-      _backBtn(openRecurringSettings) +
-      '<h2 class="mtitle">Vaste betaling toevoegen</h2>' +
+      _backBtn() +
+      '<h2 class="mtitle">Vaste betaling ' + (item ? 'bewerken' : 'toevoegen') + '</h2>' +
       '<div class="type-toggle">' +
-        '<button class="type-btn' + (!isInc ? ' active' : '') + '" id="rec-type-exp">Uitgave</button>' +
-        '<button class="type-btn' + ( isInc ? ' active' : '') + '" id="rec-type-inc">Inkomst</button>' +
+        '<button class="' + (isInc ? '' : 'active') + '" id="rec-type-exp" type="button">Uitgave</button>' +
+        '<button class="' + (isInc ? 'active' : '') + '" id="rec-type-inc" type="button">Inkomst</button>' +
       '</div>' +
-      '<div class="amt-wrap" id="amtwrap-rec">' +
-        '<span class="amt-sign">€</span>' +
-        '<input id="rec-amount" type="number" inputmode="decimal" placeholder="0,00" step="0.01" min="0">' +
-      '</div>' +
-      (!isInc ? '<div class="field-lbl">Categorie</div><div class="cat-grid" id="cg-rec">' + catBtns + '</div>' : '') +
+      '<div class="amt-wrap" id="amtwrap-rec"><span class="amt-sign">€</span>' +
+        '<input id="rec-amount" type="number" inputmode="decimal" aria-label="Bedrag" placeholder="0,00" step="0.01" min="0" value="' + esc(r.amount) + '"></div>' +
+      (isInc ? '' : '<div class="field-lbl">Categorie</div><div class="cat-grid" id="cg-rec">' + _catButtons(r.cat) + '</div>') +
       '<div class="field"><div class="field-lbl">Omschrijving</div>' +
-        '<input class="form-in" type="text" id="rec-desc" placeholder="' + (isInc ? 'Bijv. Loon' : 'Bijv. Huurprijs') + '" maxlength="80"></div>' +
+        '<input class="form-in" type="text" id="rec-desc" placeholder="' + (isInc ? 'Bijv. loon' : 'Bijv. huur') + '" maxlength="80" value="' + esc(r.desc || '') + '"></div>' +
       '<div class="field"><div class="field-lbl">Dag van de maand (1–31)</div>' +
-        '<input class="form-in" type="number" id="rec-day" min="1" max="31" value="1"></div>' +
-      '<button class="btn-primary" id="save-rec-btn">Opslaan</button>';
+        '<input class="form-in" type="number" inputmode="numeric" id="rec-day" min="1" max="31" value="' + esc(r.dayOfMonth) + '">' +
+        '<p class="hint">Heeft een maand minder dagen, dan telt de laatste dag.</p></div>' +
+      (item ? '' : '<div class="field"><div class="field-lbl">Eerste keer boeken</div><select class="form-in" id="rec-start">' +
+        '<option value="this">Deze maand</option><option value="next">Volgende maand</option></select></div>') +
+      '<div class="form-err" id="form-err" role="alert"></div>' +
+      '<button class="btn-primary" id="save-rec-btn">Opslaan</button>' +
+      (item ? '<button class="btn-danger" id="del-btn">Verwijderen</button><p class="hint">Wat al geboekt is, blijft staan.</p>' : '');
+
+    function read() {
+      r.amount = document.getElementById('rec-amount').value;
+      r.desc   = document.getElementById('rec-desc').value.trim();
+      r.dayOfMonth = document.getElementById('rec-day').value;
+    }
+    function setType(t) { read(); r.type = t; build(); }
 
     document.getElementById('back-btn').addEventListener('click', openRecurringSettings);
-    document.getElementById('rec-type-exp').addEventListener('click', function () { recType = 'expense'; buildRecForm(); });
-    document.getElementById('rec-type-inc').addEventListener('click', function () { recType = 'income';  buildRecForm(); });
+    document.getElementById('rec-type-exp').addEventListener('click', function () { setType('expense'); });
+    document.getElementById('rec-type-inc').addEventListener('click', function () { setType('income'); });
+    _wireCatGrid('cg-rec', function (cat) { r.cat = cat; });
 
-    var cgRec = document.getElementById('cg-rec');
-    if (cgRec) {
-      cgRec.addEventListener('click', function (e) {
-        var btn = e.target.closest('.cat-btn');
-        if (!btn) return;
-        selRecCat = btn.dataset.cat;
-        document.querySelectorAll('#cg-rec .cat-btn').forEach(function (b) { b.classList.remove('sel'); });
-        btn.classList.add('sel');
-      });
+    var startEl = document.getElementById('rec-start');
+    if (startEl) {
+      // Dag al voorbij? Dan heb je hem deze maand wellicht zelf al ingegeven.
+      var auto = function () {
+        startEl.value = start || (Number(document.getElementById('rec-day').value) < Number(todayISO().slice(8)) ? 'next' : 'this');
+      };
+      auto();
+      document.getElementById('rec-day').addEventListener('input', auto);
+      startEl.addEventListener('change', function () { start = startEl.value; });
     }
 
     document.getElementById('save-rec-btn').addEventListener('click', async function () {
-      var amount = parseFloat(document.getElementById('rec-amount').value.replace(',', '.'));
-      var desc   = document.getElementById('rec-desc').value.trim();
-      var day    = parseInt(document.getElementById('rec-day').value);
-      if (!amount || amount <= 0) { document.getElementById('amtwrap-rec').style.borderColor = 'var(--danger)'; return; }
-      if (!day || day < 1 || day > 31) return;
-      var cat = recType === 'income' ? 'inkomst' : selRecCat;
-      await addRecord('recurring', { amount: Math.round(amount * 100) / 100, cat: cat, desc: desc, dayOfMonth: day, lastProcessedYM: null, type: recType });
+      read();
+      var amount = parseAmount(r.amount), day = Number(r.dayOfMonth), err = '';
+      if (!(amount > 0)) err = 'Vul een bedrag in.';
+      else if (r.type === 'expense' && !r.cat) err = 'Kies een categorie.';
+      else if (!(day >= 1 && day <= 31 && day % 1 === 0)) err = 'Kies een dag van 1 tot 31.';
+      if (err) { document.getElementById('form-err').textContent = err; return; }
+      this.disabled = true;
+      var rec = Object.assign({}, r, { amount: amount, dayOfMonth: day, cat: r.type === 'income' ? 'inkomst' : r.cat });
+      if (!item) rec.lastProcessedYM = startEl.value === 'next' ? todayISO().slice(0, 7) : null;
+      await putRecord('recurring', rec);
+      await processRecurring();
+      await render();
       openRecurringSettings();
     });
-
-    setTimeout(function () {
-      var inp = document.getElementById('rec-amount');
-      if (inp) inp.focus();
-    }, 60);
+    _wireDelete('del-btn', async function () { await delRecord('recurring', item.id); openRecurringSettings(); });
   }
-
-  buildRecForm();
+  build();
+  if (r.cat === 'inkomst') r.cat = null;
 }
 
 // ── Helper: back button HTML ──────────────────────────────────────────────────
-function _backBtn(target) {
-  return '<button class="btn-ghost" id="back-btn" style="width:auto;padding:8px 14px;margin:0 0 16px;">← Terug</button>';
+function _backBtn() {
+  return '<button class="btn-ghost" id="back-btn" type="button" style="width:auto;padding:8px 14px;margin:0 0 16px;">← Terug</button>';
 }
 
 // ── What's new dialog ─────────────────────────────────────────────────────────
 function openWhatsNew(version, items) {
   document.getElementById('mcontent').innerHTML =
-    '<div style="text-align:center;font-size:36px;margin-bottom:4px;">🎉</div>' +
     '<h2 class="mtitle">Nieuw in versie ' + esc(version) + '</h2>' +
-    '<ul style="list-style:none;padding:0;margin:0 0 24px;">' +
-      items.map(function (item) {
-        return '<li style="display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--border);">' +
-          '<span style="font-size:24px;min-width:32px;text-align:center;">' + item.emoji + '</span>' +
-          '<span style="font-size:14px;line-height:1.4;">' + esc(item.text) + '</span>' +
-        '</li>';
-      }).join('') +
-    '</ul>' +
+    '<ul class="upd-list">' + items.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul>' +
     '<button class="btn-primary" id="whats-new-ok">Top, begrepen!</button>';
-
   document.getElementById('whats-new-ok').addEventListener('click', closeModal);
   showModal();
 }
@@ -1341,7 +1283,7 @@ function openWhatsNew(version, items) {
 
   document.addEventListener('touchstart', function (e) {
     var els = getEls();
-    if (!els.sh || !els.ov || els.ov.hidden) return;
+    if (!els.sh || !els.ov || els.ov.hidden || _modalLocked) return;
     if (!els.sh.contains(e.target)) return;
     startY = e.touches[0].clientY;
     startScroll = els.sh.scrollTop;

@@ -1,3 +1,3 @@
-// Handmatig bijwerken bij elke release. Format: major.minor.patch
-// major = grote herwerking, minor = nieuwe feature, patch = bugfix
-var APP_VERSION = '1.4.0';
+// De versie staat in package.json. scripts/build.js vervangt dit bestand bij elke build.
+var APP_VERSION = '0.0.0+dev';
+var APP_CHANGELOG = [];

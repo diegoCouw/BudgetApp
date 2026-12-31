@@ -2,8 +2,6 @@
 var curY          = new Date().getFullYear();
 var curM          = new Date().getMonth();
 var activeV       = 'home';
-var swReg         = null;
-var updateWaiting = false;
 var curDateFrom   = null;  // date range filter for transacties view
 var curDateTo     = null;
 var _accounts     = [];    // loaded at boot, shared with modal.js
@@ -25,8 +23,7 @@ async function render() {
   if      (activeV === 'home')         await renderHome();
   else if (activeV === 'transacties')  await renderTransacties();
   else if (activeV === 'statistieken') await renderStats();
-  else if (activeV === 'bank')         await renderBank();
-  if (activeV !== 'bank') checkNotifications();
+  checkNotifications();
 }
 
 // ── Theme ───────────────────────────────────────────────────────────────
@@ -44,58 +41,6 @@ function toggleTheme() {
   try { localStorage.setItem('budget_theme', next); } catch (_) {}
 }
 
-// ── Service Worker & Updates ────────────────────────────────────────────
-async function registerSW() {
-  if (!('serviceWorker' in navigator)) return;
-  try {
-    swReg = await navigator.serviceWorker.register('./sw.js');
-    if (swReg.waiting) updateWaiting = true;
-    swReg.addEventListener('updatefound', function () {
-      var installing = swReg.installing;
-      installing.addEventListener('statechange', function () {
-        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-          updateWaiting = true;
-        }
-      });
-    });
-  } catch (e) {
-    console.warn('SW registration failed:', e);
-  }
-}
-
-async function checkUpdate() {
-  if (!swReg) return 'nosw';
-  try {
-    await swReg.update();
-
-    // Already downloaded and waiting to activate
-    if (swReg.waiting) return 'available';
-
-    // Currently downloading — wait for install to finish
-    if (swReg.installing) {
-      return new Promise(function (resolve) {
-        var sw = swReg.installing;
-        sw.addEventListener('statechange', function () {
-          if (sw.state === 'installed') resolve('available');
-          if (sw.state === 'redundant') resolve('uptodate');
-        });
-      });
-    }
-
-    return 'uptodate';
-  } catch (_) {
-    return 'error';
-  }
-}
-
-function applyUpdate() {
-  if (!swReg || !swReg.waiting) return;
-  swReg.waiting.postMessage('skipWaiting');
-  navigator.serviceWorker.addEventListener('controllerchange', function () {
-    window.location.reload();
-  });
-}
-
 // ── Event wiring ────────────────────────────────────────────────────────
 function wire() {
   // Bottom nav
@@ -104,7 +49,7 @@ function wire() {
   });
 
   // FAB
-  document.getElementById('fab').addEventListener('click', openAdd);
+  document.getElementById('fab').addEventListener('click', function () { openAdd(); });
 
   // Header buttons
   document.getElementById('theme-btn').addEventListener('click', toggleTheme);
@@ -157,18 +102,6 @@ function wire() {
   });
 }
 
-// ── What's new checker ───────────────────────────────────────────────────────
-function checkWhatsNew() {
-  try {
-    var seenVer = localStorage.getItem('prospero_seen_version');
-    if (!shouldShowWhatsNew(APP_VERSION, seenVer)) return;
-    var items = getWhatsNew(APP_VERSION);
-    if (!items) return;
-    localStorage.setItem('prospero_seen_version', APP_VERSION);
-    openWhatsNew(APP_VERSION, items);
-  } catch (_) {}
-}
-
 // ── Rollover checker ────────────────────────────────────────────────────
 async function checkRollover() {
   try {
@@ -197,6 +130,13 @@ async function checkRollover() {
   } catch (e) { console.warn('checkRollover:', e); }
 }
 
+// iOS kent enkel meldingen via de service worker; new Notification() faalt daar.
+async function notify(title, body, tag) {
+  var opts = { body: body, tag: tag, icon: 'icons/icon-192.png' };
+  if (swReg && swReg.showNotification) await swReg.showNotification(title, opts);
+  else new Notification(title, opts);
+}
+
 // ── Notifications ────────────────────────────────────────────────────────
 async function checkNotifications() {
   try {
@@ -209,8 +149,9 @@ async function checkNotifications() {
     if (!active.length) return;
 
     var today   = todayISO();
-    var curYm   = ymKey(curY, curM);
-    var txs     = await getTxsByYM(curY, curM);
+    var now     = new Date();
+    var curYm   = today.slice(0, 7);
+    var txs     = await getTxsByYM(now.getFullYear(), now.getMonth());
     var expenses = txs.filter(function (t) { return (t.type || 'expense') === 'expense'; });
     var expTotal = expenses.reduce(function (s, t) { return s + t.amount; }, 0);
 
@@ -237,67 +178,75 @@ async function checkNotifications() {
 
       stored[key] = true;
       var title = pct >= 100 ? 'Budget overschreden!' : 'Budget bijna op (' + Math.round(pct) + '%)';
-      var body  = esc(goal.label) + ': ' + eur(spent) + ' van ' + eur(goal.amount);
+      var body  = goal.label + ': ' + eur(spent) + ' van ' + eur(goal.amount);
 
-      if (swReg && swReg.showNotification) {
-        swReg.showNotification(title, { body: body, icon: '/BudgetApp/icons/icon-192.png', tag: key });
-      } else {
-        new Notification(title, { body: body, tag: key });
-      }
+      await notify(title, body, key);
     }
     localStorage.setItem('budget_notif', JSON.stringify(stored));
   } catch (e) { console.warn('checkNotifications:', e); }
 }
 
 // ── Recurring payments processor ────────────────────────────────────────
+// Geeft het aantal nieuwe boekingen terug.
 async function processRecurring() {
+  var booked = 0;
   try {
-    var items    = await getAllRecords('recurring');
-    var todayD   = new Date();
-    var curYM2   = ymKey(todayD.getFullYear(), todayD.getMonth());
-    var todayDay = todayD.getDate();
+    var items = await getAllRecords('recurring');
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
-      if (item.lastProcessedYM === curYM2) continue;
-      if (todayDay < item.dayOfMonth)      continue;
-      var maxDay = new Date(todayD.getFullYear(), todayD.getMonth() + 1, 0).getDate();
-      var txDay  = Math.min(item.dayOfMonth, maxDay);
-      var txDate = todayD.getFullYear() + '-' +
-                   String(todayD.getMonth() + 1).padStart(2, '0') + '-' +
-                   String(txDay).padStart(2, '0');
-      var recTxType = item.type || 'expense';
-      var recCat    = recTxType === 'income' ? 'inkomst' : (item.cat || 'overig');
-      await addTx({ amount: item.amount, cat: recCat, date: txDate, ym: curYM2,
-                    desc: item.desc || '', ts: Date.now(), type: recTxType });
-      item.lastProcessedYM = curYM2;
-      await putRecord('recurring', item);
+      var due  = recurringDue(item, todayISO());
+      if (!due.length) continue;
+      var type = item.type || 'expense';
+      item.lastProcessedYM = due[due.length - 1].ym;
+      await bookRecurring(item, due.map(function (d) {
+        return { amount: item.amount, cat: type === 'income' ? 'inkomst' : (item.cat || 'overig'),
+                 date: d.date, ym: d.ym, desc: item.desc || '', ts: Date.now(), type: type, tags: [], auto: true };
+      }));
+      booked += due.length;
     }
   } catch (e) { console.warn('processRecurring:', e); }
+  if (booked) toast(booked === 1 ? '1 vaste betaling geboekt' : booked + ' vaste betalingen geboekt');
+  return booked;
+}
+
+// ── State uit de database laden (boot en na import) ─────────────────────
+async function loadState() {
+  var cats = await getAllRecords('categories');
+  _userCats = cats.map(function (c) {
+    return { id: 'u_' + c.id, dbId: c.id, label: c.label, emoji: c.emoji, color: c.color, archived: !!c.archived };
+  });
+  _accounts = await getAllRecords('accounts');
+  if (!_accounts.some(function (a) { return a.type === 'zicht'; })) {
+    await addRecord('accounts', { name: 'Zichtrekening', type: 'zicht', startBalance: 0 });
+    _accounts = await getAllRecords('accounts');
+  }
+}
+
+// De app blijft op iPhone dagen open staan: bij een nieuwe dag alles verversen.
+var _bootDay = todayISO();
+async function onVisible() {
+  if (document.visibilityState !== 'visible' || todayISO() === _bootDay) return;
+  var old = _bootDay.split('-').map(Number);
+  _bootDay = todayISO();
+  if (curY === old[0] && curM === old[1] - 1) {
+    curY = new Date().getFullYear(); curM = new Date().getMonth();
+  }
+  await processRecurring();
+  await render();
 }
 
 // ── Boot ────────────────────────────────────────────────────────────────
 (async function () {
   initTheme();
   await openDB();
-
-  // Load user categories into _userCats (format.js global)
-  var userCatRecs = await getAllRecords('categories');
-  _userCats = userCatRecs.map(function (c) {
-    return { id: 'u_' + c.id, dbId: c.id, label: c.label, emoji: c.emoji, color: c.color };
-  });
-
-  // Load accounts; ensure zichtrekening exists
-  _accounts = await getAllRecords('accounts');
-  var hasZicht = _accounts.some(function (a) { return a.type === 'zicht'; });
-  if (!hasZicht) {
-    var zId = await addRecord('accounts', { name: 'Zichtrekening', type: 'zicht', startBalance: 0 });
-    _accounts.push({ id: zId, name: 'Zichtrekening', type: 'zicht', startBalance: 0 });
-  }
-
+  await loadState();
   await processRecurring();
+  try { localStorage.removeItem('prospero_jwt'); } catch (_) {} // restant van de bankkoppeling
   wire();
+  document.addEventListener('visibilitychange', onVisible);
   await render();
-  checkWhatsNew();
-  await checkRollover();
-  registerSW(); // non-blocking
+  if (!await checkWhatsNew()) await checkRollover();
+  initUpdates();
+  // Vraagt de browser om de lokale data niet op te ruimen bij plaatsgebrek
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
 })();
