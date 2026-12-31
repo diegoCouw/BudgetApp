@@ -213,7 +213,7 @@ body::before {
 /* ── Statistics bar charts ── */
 .bar-chart-inner { padding: 18px 16px; }
 .bar-row {
-  display: grid; grid-template-columns: 110px 1fr 72px;
+  display: grid; grid-template-columns: 124px 1fr 76px;
   align-items: center; gap: 10px; margin-bottom: 10px;
 }
 .bar-row:last-child { margin-bottom: 0; }
@@ -300,12 +300,12 @@ body::before {
   font-family: 'Space Grotesk', sans-serif; font-weight: 700;
   font-size: 30px; color: var(--accent); line-height: 1;
 }
-#amt-in {
+#amt-in, #trans-amt, #rec-amount {
   flex: 1; border: none; background: transparent;
   font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 30px;
   color: var(--fg); outline: none; font-variant-numeric: tabular-nums; min-width: 0;
 }
-#amt-in::placeholder { color: var(--subtle); }
+#amt-in::placeholder, #trans-amt::placeholder, #rec-amount::placeholder { color: var(--subtle); }
 
 /* Category grid */
 .field-lbl {
@@ -469,7 +469,7 @@ body::before {
 .tx-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
 .tx-tag {
   font-size: 11px; padding: 1px 7px; border-radius: 20px;
-  background: var(--accent)22; color: var(--accent); font-weight: 500;
+  background: var(--accent-t); color: var(--accent); font-weight: 500;
 }
 
 /* ── Search bar ── */
@@ -535,89 +535,93 @@ body::before {
 /* select reuses .form-in styles */
 select.form-in { cursor: pointer; }
 
-/* ── Bank view ─────────────────────────────────────────────────────────── */
-.bank-login {
-  display: flex; flex-direction: column; align-items: center;
-  padding: 48px 24px 24px; gap: 12px;
+/* ── Dagstrook op het overzicht ── */
+.days-card { padding: 14px; margin-bottom: 16px; }
+.days-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+.days-today { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 18px; }
+.days-today small { font-family: 'Inter', sans-serif; font-weight: 500; font-size: 13px; color: var(--muted); margin-right: 6px; }
+.days-streak { font-size: 13px; font-weight: 600; color: var(--accent); }
+.days-row { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.day-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0;
+  padding: 8px 0; border: 1.5px solid transparent; border-radius: 12px;
+  background: var(--bg); color: var(--fg); font-family: inherit; cursor: pointer;
 }
-.bank-login-icon { margin-bottom: 8px; }
-.bank-login-title { font-family: 'Space Grotesk', sans-serif; font-size: 1.3rem; font-weight: 600; }
-.bank-login-sub { color: var(--muted); font-size: .875rem; margin-bottom: 4px; }
-.bank-login-btn { width: 100%; margin-top: 4px; }
-.bank-login-err { color: var(--danger); font-size: .85rem; }
-.bank-login .form-in { width: 100%; }
-.pw-wrap { position: relative; width: 100%; }
-.pw-wrap .form-in { width: 100%; padding-right: 44px; }
-.pw-toggle {
-  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
-  background: none; border: none; cursor: pointer; color: var(--muted); padding: 4px;
-  display: flex; align-items: center;
+.day-btn .d-name { font-size: 11px; color: var(--muted); }
+.day-btn .d-mark { font-size: 15px; line-height: 20px; height: 20px; font-weight: 700; }
+.day-btn .d-amt  { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; height: 13px; }
+.day-btn.filled .d-mark, .day-btn.none .d-mark { color: var(--accent); }
+.day-btn.missing { border-color: #F59E0B; border-style: dashed; }
+.day-btn.missing .d-mark { color: #D97706; }
+.day-btn.is-today { border-color: var(--accent); border-style: solid; }
+.day-btn.before { opacity: .45; }
+.days-foot {
+  display: flex; justify-content: space-between; align-items: center; width: 100%;
+  margin-top: 12px; padding: 12px 0 0; border: none; border-top: 1px solid var(--border);
+  background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; text-align: left;
 }
-.pw-toggle:hover { color: var(--fg); }
+.days-foot strong { color: var(--fg); font-variant-numeric: tabular-nums; }
 
-.bank-header { padding: 12px 14px 0; }
-.bank-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.bank-action-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; justify-content: center; font-size: .85rem; padding: 8px 12px; }
-.bank-logout-btn {
-  display: flex; align-items: center; padding: 8px; color: var(--muted);
-  background: none; border: 1px solid var(--border); border-radius: 8px; cursor: pointer;
+/* ── Melding bovenaan ── */
+.notice {
+  display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px 14px;
+  background: var(--accent-t); border: 1px solid var(--accent); border-radius: 14px; font-size: 14px; line-height: 1.4;
 }
-.bank-logout-btn:hover { color: var(--danger); border-color: var(--danger); }
-.bank-status { font-size: .8rem; color: var(--muted); padding: 6px 2px 0; min-height: 20px; }
-.bank-status-err { color: var(--danger); }
+.notice > span { flex: 1; }
+.notice button {
+  border: none; border-radius: 10px; padding: 9px 12px; font: inherit; font-weight: 600; font-size: 13px;
+  cursor: pointer; background: var(--accent); color: #fff; white-space: nowrap;
+}
+.notice button.later { background: none; color: var(--muted); padding: 9px 4px; }
 
-.bank-filter { padding: 10px 14px 2px; }
-.bank-filter .search-in { width: 100%; }
+/* ── Snel invoeren ── */
+.quick-row { display: flex; gap: 8px; overflow-x: auto; margin: 0 -20px 18px; padding: 0 20px; scrollbar-width: none; }
+.quick-row::-webkit-scrollbar { display: none; }
+.quick {
+  flex-shrink: 0; padding: 9px 13px; border: 1.5px solid var(--border); border-radius: 99px;
+  background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.quick b { font-weight: 600; color: var(--muted); margin-left: 4px; }
+.date-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 8px; }
+.date-row .form-in { min-width: 0; padding-left: 10px; padding-right: 8px; }
+.date-chip {
+  padding: 0 13px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--bg);
+  color: var(--muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer;
+}
+.date-chip.sel { border-color: var(--accent); background: var(--accent-t); color: var(--accent); }
+.form-err { color: var(--danger); font-size: 13px; text-align: center; margin: 4px 0 8px; min-height: 0; }
+/* Knoppen blijven zichtbaar onderaan het formulier */
+.form-actions {
+  position: sticky; bottom: 0; margin: 12px -20px 0;
+  padding: 10px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface); border-top: 1px solid var(--border);
+}
+#msheet:has(.form-actions) { padding-bottom: 0; }
+/* ── Updates ── */
+#settings-btn { position: relative; }
+#settings-btn.has-update::after {
+  content: ""; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--danger); border: 2px solid var(--surface); box-sizing: content-box;
+}
+.upd-list { margin: 0 0 18px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.upd-list li { margin-bottom: 8px; }
+.upd-bar { height: 8px; background: var(--border); border-radius: 99px; overflow: hidden; }
+#upd-fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .2s; }
+.btns-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.btns-2 button { margin: 0; }
+button:disabled { opacity: .55; cursor: default; }
 
-.bank-tx-row { cursor: pointer; }
-.bank-tx-row:hover { background: var(--accent-t); }
-.bank-cat-label {
-  font-size: .78rem; color: var(--accent); cursor: pointer; margin-top: 2px;
-  display: block;
-}
-.bank-cat-label em { color: var(--subtle); font-style: normal; }
-.bank-amt-credit { color: #16a34a; }
-.bank-amt-debit  { color: var(--fg); }
-.bank-empty { padding: 32px 14px; color: var(--muted); text-align: center; font-size: .9rem; }
+.form-actions .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-actions .btns button { margin: 0; padding: 14px 6px; font-size: 15px; }
+.form-actions .form-err:empty { display: none; }
+.cat-grid.err .cat-btn { border-color: var(--danger); }
+button.settings-item { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.settings-item:hover { background: var(--bg); }
+.hint { font-size: 13px; color: var(--muted); line-height: 1.5; margin-top: 8px; }
 
-.bank-cat-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 8px; }
-.bank-cat-chip {
-  padding: 6px 12px; border-radius: 20px; font-size: .82rem;
-  background: color-mix(in srgb, var(--chip-color, var(--accent)) 12%, transparent);
-  color: var(--chip-color, var(--accent));
-  border: 1px solid color-mix(in srgb, var(--chip-color, var(--accent)) 40%, transparent);
-  cursor: pointer;
+/* ── Toast ── */
+#toast {
+  position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+  background: var(--fg); color: var(--bg); padding: 11px 18px; border-radius: 99px; font-size: 14px; font-weight: 500;
+  z-index: 400; width: max-content; max-width: calc(100vw - 32px); text-align: center; pointer-events: none;
 }
-.bank-cat-chip:hover, .bank-cat-chip.selected {
-  background: var(--chip-color, var(--accent)); color: #fff;
-}
-.bank-cat-custom { display: flex; gap: 8px; margin: 4px 0 8px; }
-.bank-cat-custom .form-in { flex: 1; }
-.bank-cat-custom .btn-primary { white-space: nowrap; padding: 0 14px; }
-
-.bank-cat-filter {
-  display: flex; gap: 6px; overflow-x: auto; padding: 6px 14px 2px;
-  scrollbar-width: none;
-}
-.bank-cat-filter::-webkit-scrollbar { display: none; }
-.bank-filter-chip {
-  flex-shrink: 0; padding: 4px 10px; border-radius: 20px; font-size: .78rem;
-  background: var(--surface); color: var(--muted);
-  border: 1px solid var(--border); cursor: pointer; white-space: nowrap;
-}
-.bank-filter-chip.active {
-  background: color-mix(in srgb, var(--chip-color, var(--accent)) 12%, transparent);
-  color: var(--chip-color, var(--accent));
-  border-color: color-mix(in srgb, var(--chip-color, var(--accent)) 40%, transparent);
-}
-
-.bank-cat-badge {
-  display: inline-block; font-size: .75rem; font-weight: 500;
-  color: var(--chip-color, var(--accent));
-  background: color-mix(in srgb, var(--chip-color, var(--accent)) 10%, transparent);
-  border-radius: 10px; padding: 1px 7px; margin-top: 3px; cursor: pointer;
-}
-.bank-cat-empty { color: var(--subtle); font-size: .78rem; cursor: pointer; display: block; margin-top: 2px; }
-.bank-cat-empty em { font-style: normal; }
-
-.bank-more-btn { width: calc(100% - 28px); margin: 8px 14px; }

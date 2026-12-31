@@ -1,0 +1,69 @@
+{
+  "version": "2.0.0+7daa275",
+  "files": [
+    {
+      "url": "css/app.css",
+      "hash": "52c2f70a466d6506d0d37f039096b1216049660a699ca5fab8ceb56bd0bb512d"
+    },
+    {
+      "url": "icons/icon-180.png",
+      "hash": "c417ddfa2105908d3d82be24859586095bb8d9d4c3a816566761d4698caa9738"
+    },
+    {
+      "url": "icons/icon-192.png",
+      "hash": "4c999329b86fc0aff94cfd5c74d5aa1d480269569109d07424bd64f84c7de8ff"
+    },
+    {
+      "url": "icons/icon-512.png",
+      "hash": "0019dc7bcd70c9a73832f7f32ca02a770f27db693c55de93f8db4f2e28fa4f50"
+    },
+    {
+      "url": "icons/icon-maskable-512.png",
+      "hash": "49afd775ad00f14b0fcb298b0aa9e126d1384c0d4d60958352c607e4ca66fe3f"
+    },
+    {
+      "url": "icons/icon.svg",
+      "hash": "7433228c83ee325b5d0a30c1df9adcd02d46851315cb900e3740d383928d751a"
+    },
+    {
+      "url": "index.html",
+      "hash": "4a4c166b568f84c6fd4d182e92c883f46762cab77c9365a53e1548c0620550e1"
+    },
+    {
+      "url": "js/app.js",
+      "hash": "28c9e6bc5c374160c6d132efcdaa4703034139221f5899a232672d8e4392e949"
+    },
+    {
+      "url": "js/db.js",
+      "hash": "5b62cdd6663668334c8b99c50f7d558e0a1d19639c933226d677355e426719bb"
+    },
+    {
+      "url": "js/format.js",
+      "hash": "169b98d0eaed88541c40a861aa51ec83bb829ef42f642fbdcca5b5e9e0894014"
+    },
+    {
+      "url": "js/logic.js",
+      "hash": "be480d9842c2422d12a81c7b0b714c365779c701a13a6d3333d661f61902c48b"
+    },
+    {
+      "url": "js/modal.js",
+      "hash": "eb0d36af56e4e7c91f4b8f9c6b876920dafd7ddea38d70516874e8cfb92298be"
+    },
+    {
+      "url": "js/render.js",
+      "hash": "b2fd7c155becf0b9e2e59c7cef01d64d34842c2bc63c42de44dc1d5d38fa5c4d"
+    },
+    {
+      "url": "js/update.js",
+      "hash": "74403a3a6e5819d49f5ddd10bc92b679a86d147dac8d279e42046f3d186af697"
+    },
+    {
+      "url": "js/version.js",
+      "hash": "b735ef97b0a5dd691539ee45ee70811f20d99149c43d8216f6970ad894b8bfd8"
+    },
+    {
+      "url": "manifest.json",
+      "hash": "21f37cfb9e60761d4bd25f590ae68a4c4885f3d2de996eae56d698ff9b6bce08"
+    }
+  ]
+}

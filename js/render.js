@@ -48,10 +48,10 @@ function txHTML(tx) {
     : '';
 
   return '<div class="tx" data-id="' + tx.id + '" role="button" tabindex="0">' +
-    '<div class="tx-icon" style="background:' + c.color + '1a">' + c.emoji + '</div>' +
+    '<div class="tx-icon" style="background:' + c.color + '1a">' + esc(c.emoji) + '</div>' +
     '<div class="tx-info">' +
       '<div class="tx-desc">' + esc(tx.desc || c.label) + '</div>' +
-      '<div class="tx-cat">' + c.label + '</div>' +
+      '<div class="tx-cat">' + esc(c.label) + '</div>' +
       tagsHtml +
     '</div>' +
     '<div class="tx-amt' + amtClass + '">' + amtPrefix + eur(tx.amount) + '</div>' +
@@ -79,7 +79,6 @@ async function renderGoalsSection(txs) {
   }
 
   var today    = todayISO();
-  var catMap   = getCatMap();
   var expenses = txs.filter(function (t) { return (t.type || 'expense') === 'expense'; });
   var incomeAmt = txs.filter(function (t) { return t.type === 'income'; })
                      .reduce(function (s, t) { return s + t.amount; }, 0);
@@ -110,16 +109,8 @@ async function renderGoalsSection(txs) {
       subInfo = goal.dateFrom + ' t/m ' + goal.dateTo;
     }
 
-    var pct, fillClass;
-    if (isSavings) {
-      if (spent < 0) { pct = 0; fillClass = 'over'; }
-      else { pct = target > 0 ? Math.min(spent / target * 100, 100) : 100; fillClass = pct >= 70 ? 'ok' : (pct >= 40 ? 'warn' : 'over'); }
-    } else {
-      pct = target > 0 ? Math.min(spent / target * 100, 100) : 0;
-      fillClass = pct > 100 ? 'over' : (pct >= 70 ? 'warn' : 'ok');
-    }
-
-    var pctColor = fillClass === 'ok' ? '#22C55E' : (fillClass === 'warn' ? '#F59E0B' : 'var(--danger)');
+    var p        = goalProgress(goal, spent);
+    var pctColor = p.cls === 'ok' ? '#22C55E' : (p.cls === 'warn' ? '#F59E0B' : 'var(--danger)');
 
     return '<div class="goal-card">' +
       '<div class="goal-header">' +
@@ -128,16 +119,92 @@ async function renderGoalsSection(txs) {
           (subInfo ? '<div style="font-size:12px;color:var(--muted);margin-top:2px;">' + esc(subInfo) + '</div>' : '') +
           '<div class="goal-amounts">' + (isSavings ? 'Gespaard: ' : '') + eur(Math.max(spent, 0)) + ' / ' + eur(target) + '</div>' +
         '</div>' +
-        '<span style="font-weight:700;font-size:14px;color:' + pctColor + '">' + Math.round(pct) + '%</span>' +
+        '<span style="font-weight:700;font-size:14px;color:' + pctColor + '">' + p.pct + '%</span>' +
       '</div>' +
-      '<div class="goal-track"><div class="goal-fill ' + fillClass + '" style="width:' + pct.toFixed(1) + '%"></div></div>' +
+      '<div class="goal-track"><div class="goal-fill ' + p.cls + '" style="width:' + p.width.toFixed(1) + '%"></div></div>' +
     '</div>';
   }));
 
   goalsEl.innerHTML = '<p class="section-label">Doelstellingen</p>' + cards.join('');
 }
 
+// ── Dagelijks bijhouden ─────────────────────────────────────────────────────
+function getNoSpend() {
+  try { return JSON.parse(localStorage.getItem('prospero_nospend') || '{}'); } catch (_) { return {}; }
+}
+
+function setNoSpend(date, on) {
+  var all = getNoSpend();
+  if (on) all[date] = true; else delete all[date];
+  try { localStorage.setItem('prospero_nospend', JSON.stringify(all)); } catch (_) {}
+}
+
+function renderDays(allTxs) {
+  var el    = document.getElementById('h-days');
+  var today = todayISO();
+  if (ymKey(curY, curM) !== today.slice(0, 7)) { el.innerHTML = ''; return; }
+
+  var noSpend = getNoSpend();
+  var days    = dayStrip(allTxs, noSpend, today, 7);
+  var streak  = trackingStreak(allTxs, noSpend, today);
+  var MARK    = { filled: '✓', none: '0', missing: '?', today: '+', before: '·' };
+  var SPOKEN  = { filled: 'ingevuld', none: 'niets uitgegeven', missing: 'nog in te vullen', today: 'nog in te vullen', before: 'geen gegevens' };
+  var zicht   = _accounts.find(function (a) { return a.type === 'zicht'; });
+
+  el.innerHTML = '<div class="card days-card">' +
+    '<div class="days-head">' +
+      '<span class="days-today"><small>Vandaag</small>' + eur(days[6].total) + '</span>' +
+      (streak > 1 ? '<span class="days-streak">🔥 ' + streak + ' dagen op rij</span>' : '') +
+    '</div>' +
+    '<div class="days-row">' + days.map(function (d) {
+      var p    = d.date.split('-').map(Number);
+      var name = new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('nl-BE', { weekday: 'short' }).replace('.', '');
+      return '<button class="day-btn ' + d.status + (d.date === today ? ' is-today' : '') + '" data-date="' + d.date + '" type="button"' +
+        ' aria-label="' + fmtDay(d.date) + ', ' + SPOKEN[d.status] + '">' +
+        '<span class="d-name">' + name + '</span>' +
+        '<span class="d-mark">' + MARK[d.status] + '</span>' +
+        '<span class="d-amt">' + (d.total ? '€ ' + Math.round(d.total) : '') + '</span>' +
+      '</button>';
+    }).join('') + '</div>' +
+    (zicht ? '<button class="days-foot" id="h-balance" type="button"><span>' + esc(zicht.name) + '</span>' +
+      (hasKnownBalance(zicht)
+        ? '<strong>' + eur(calcAccountBalance(zicht, allTxs, today)) + '</strong>'
+        : '<span style="color:var(--accent);font-weight:600;">Saldo instellen</span>') + '</button>' : '') +
+  '</div>';
+
+  el.querySelectorAll('.day-btn').forEach(function (b) {
+    b.addEventListener('click', function () { openDay(b.dataset.date); });
+  });
+  if (zicht) document.getElementById('h-balance').addEventListener('click', function () { openAccountForm(zicht); });
+}
+
+// Herinnert aan een back-up: na 15 transacties zonder, daarna elke 30 dagen.
+function renderBackupNotice(allTxs) {
+  var el = document.getElementById('h-notice');
+  var today = todayISO(), last = null, snooze = null;
+  try {
+    last   = localStorage.getItem('prospero_last_backup');
+    snooze = localStorage.getItem('prospero_backup_snooze');
+  } catch (_) {}
+  var due = last ? last <= addDays(today, -30) : allTxs.length >= 15;
+  if (!due || (snooze && snooze > today)) { el.innerHTML = ''; return; }
+
+  el.innerHTML = '<div class="notice"><span>' +
+    (last ? 'Je laatste back-up is van ' + fmtDay(last) + '.' : 'Je hebt nog geen back-up. Je gegevens staan alleen op dit toestel.') +
+    '</span><button class="later" id="bk-later" type="button">Later</button><button id="bk-now" type="button">Back-up</button></div>';
+  document.getElementById('bk-later').addEventListener('click', function () {
+    try { localStorage.setItem('prospero_backup_snooze', addDays(today, 7)); } catch (_) {}
+    el.innerHTML = '';
+  });
+  document.getElementById('bk-now').addEventListener('click', async function () {
+    if (await exportBackup()) renderBackupNotice(allTxs);
+  });
+}
+
 async function renderHome() {
+  var allTxs = await getAllTxs();
+  renderBackupNotice(allTxs);
+  renderDays(allTxs);
   document.getElementById('h-mlabel').textContent = MNL[curM] + ' ' + curY;
 
   var txs      = await getTxsByYM(curY, curM);
@@ -146,19 +213,13 @@ async function renderHome() {
   var totalExp = expenses.reduce(function (s, t) { return s + t.amount; }, 0);
   var totalInc = income.reduce(function (s, t) { return s + t.amount; }, 0);
 
-  var catExpMap = {};
-  expenses.forEach(function (t) { catExpMap[t.cat] = (catExpMap[t.cat] || 0) + t.amount; });
-
-  var segs = getCatList()
-    .filter(function (c) { return catExpMap[c.id]; })
-    .map(function (c) { return Object.assign({}, c, { amount: catExpMap[c.id] }); })
-    .sort(function (a, b) { return b.amount - a.amount; });
+  var segs = totalsByCat(expenses);
 
   var donutContent = '';
   if (totalInc > 0) {
     var net = totalInc - totalExp;
     var netCol = net >= 0 ? '#22C55E' : 'var(--danger)';
-    donutContent += '<div style="display:flex;justify-content:space-around;padding:0 4px 4px;margin-bottom:4px;">' +
+    donutContent += '<div style="display:flex;justify-content:space-around;width:100%;padding:0 4px 4px;margin-bottom:4px;">' +
       '<div style="text-align:center;">' +
         '<div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;">Inkomsten</div>' +
         '<div style="font-family:Space Grotesk,sans-serif;font-weight:700;font-size:15px;color:#22C55E;">' + eur(totalInc) + '</div>' +
@@ -176,7 +237,7 @@ async function renderHome() {
     var legendHTML = segs.map(function (s) {
       return '<div class="leg-item">' +
         '<div class="leg-dot" style="background:' + s.color + '"></div>' +
-        '<span class="leg-name">' + s.label + '</span>' +
+        '<span class="leg-name">' + esc(s.label) + '</span>' +
         '<span class="leg-amt">' + eur(s.amount) + '</span>' +
       '</div>';
     }).join('');
@@ -270,7 +331,6 @@ async function renderTransacties() {
 async function renderStats() {
   var all      = await getAllTxs();
   var allExp   = all.filter(function (t) { return (t.type || 'expense') === 'expense'; });
-  var allCats  = getCatList();
 
   // Last 6 months (expenses only)
   var months = [];
@@ -292,23 +352,17 @@ async function renderStats() {
   }).join('');
 
   // Current month by category (expenses only)
-  var curYM  = ymKey(curY, curM);
-  var mTxs   = allExp.filter(function (t) { return t.ym === curYM; });
-  var catM   = {};
-  mTxs.forEach(function (t) { catM[t.cat] = (catM[t.cat] || 0) + t.amount; });
+  document.getElementById('s-cats-label').textContent = 'Per categorie in ' + MNL[curM].toLowerCase() + ' ' + curY;
+  var curYM   = ymKey(curY, curM);
+  var catList = totalsByCat(allExp.filter(function (t) { return t.ym === curYM; }));
 
-  var catList = allCats
-    .filter(function (c) { return catM[c.id]; })
-    .map(function (c) { return Object.assign({}, c, { tot: catM[c.id] }); })
-    .sort(function (a, b) { return b.tot - a.tot; });
-
-  var maxC = Math.max.apply(null, catList.map(function (c) { return c.tot; }).concat([0.01]));
+  var maxC = Math.max.apply(null, catList.map(function (c) { return c.amount; }).concat([0.01]));
   document.getElementById('s-cats').innerHTML = catList.length
     ? catList.map(function (c) {
         return '<div class="bar-row">' +
-          '<div class="bar-label"><span>' + c.emoji + '</span>' + c.label + '</div>' +
-          '<div class="bar-track"><div class="bar-fill" style="width:' + (c.tot / maxC * 100).toFixed(1) + '%;background:' + c.color + '"></div></div>' +
-          '<div class="bar-val">' + eur(c.tot) + '</div>' +
+          '<div class="bar-label"><span>' + esc(c.emoji) + '</span>' + esc(c.label) + '</div>' +
+          '<div class="bar-track"><div class="bar-fill" style="width:' + (c.amount / maxC * 100).toFixed(1) + '%;background:' + c.color + '"></div></div>' +
+          '<div class="bar-val">' + eur(c.amount) + '</div>' +
         '</div>';
       }).join('')
     : '<div style="padding:16px;text-align:center;color:var(--muted);font-size:14px;">Geen data voor deze maand</div>';
