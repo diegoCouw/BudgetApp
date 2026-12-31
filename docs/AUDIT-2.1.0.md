@@ -56,8 +56,9 @@ De fouten 1 tot 9 zijn eerst aangetoond op 2.0.0 en daarna opnieuw getest op 2.1
 | 17 | Vorige maand pas later aangevuld | Vraag over het overschot kwam nooit meer | Komt alsnog |
 | 18 | Instellingen sluiten tijdens het maken van een back-up | Venster ging weer open | Blijft dicht |
 | 19 | Safari: haperende opslag bij een koude start | App opende niet | Probeert opnieuw, anders uitleg |
+| 20 | Meteen na het openen in een ander veld typen (hersteld in 2.1.1) | Cursor sprong naar het bedrag, tekst kwam in het verkeerde veld | Cursor blijft staan |
 
-Fout 18 en 19 kwamen pas aan het licht door de WebKit-tests op GitHub.
+Fout 18, 19 en 20 kwamen pas aan het licht door de WebKit-tests op GitHub.
 
 ### Geteste wetten (willekeurige gegevens)
 
@@ -98,6 +99,7 @@ Fout 18 en 19 kwamen pas aan het licht door de WebKit-tests op GitHub.
 - **WebKit** kon lokaal niet draaien. Die resultaten komen enkel van GitHub.
 - **Eerste GitHub-run:** 1 test mislukte in Chromium en 2 in WebKit; 2 andere slaagden in WebKit pas bij de herhaling. Oorzaken: fout 18 en 19, en twee testfouten (lettertypes van de oude 2.0.0, en een WebKit-melding bij herladen). Daarna slaagde alles meteen.
 - **Latere run:** scenario C slaagde in WebKit pas bij de herhaling. Uit 480 metingen bleek dat de testrobot soms (1 keer) tikte terwijl het venster nog openschoof. Er was niets opgeslagen en geen saldo was fout. De tests gebruiken nu "minder beweging".
+- **Na de publicatie:** scenario F had in WebKit een herhaling nodig. In 90 herhaalde scenario's mislukten er 4, telkens door fout 20. De app weigerde het lege bedrag of bewaarde een uitgave zonder omschrijving; een saldo was nooit fout.
 
 | Dekking | Regels | Vertakkingen |
 |---|---|---|

@@ -450,6 +450,17 @@ test('de vraag over een maandoverschot onderbreekt nooit een invoer', async ({ s
   await p.reload(); await expect(p.locator('#rollover-later')).toBeVisible(); // de vraag komt later alsnog
 });
 
+test('de cursor springt niet weg als je meteen na het openen in een ander veld typt', async ({ site, device }) => {
+  const p = await device.open(site.url, { today: TODAY });
+  const focusAfter = id => p.evaluate(async veld => {
+    document.getElementById(veld).focus(); await new Promise(ok => setTimeout(ok, 200)); return document.activeElement.id;
+  }, id);
+  await p.evaluate(() => { document.getElementById('fab').click(); return new Promise(ok => { const t = setInterval(() => { if (document.getElementById('desc-in')) { clearInterval(t); document.getElementById('desc-in').focus(); ok(); } }, 1); }); });
+  await p.waitForTimeout(200); expect(await p.evaluate(() => document.activeElement.id)).toBe('desc-in');
+  await p.evaluate(() => document.getElementById('tt-income').click()); expect(await focusAfter('desc-in')).toBe('desc-in');
+  await close(p); await p.click('#fab'); await expect(p.locator('#amt-in')).toBeFocused(); // zonder ingrijpen staat de cursor wel in het bedrag
+});
+
 test('toetsenbord: invoeren zonder muis, focus blijft in het venster en keert terug', async ({ site, device }) => {
   const p = await device.open(site.url, { today: TODAY });
   await p.focus('#fab'); await p.keyboard.press('Enter'); await expect(p.locator('#amt-in')).toBeFocused();

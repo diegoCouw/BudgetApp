@@ -7,6 +7,13 @@ Regels onder `### Technisch` ziet de gebruiker niet. Ontbreekt de huidige versie
 
 ---
 
+## [2.1.1] - 2026-12-31
+
+- Typ je meteen na het openen van het formulier in een ander veld, dan springt de cursor niet meer naar het bedrag.
+- De laatste resten van de oude bankkoppeling zijn weg.
+
+---
+
 ## [2.1.0] - 2026-12-31
 
 - Nieuw maandrapport: grootste uitgaven, vergelijking met vorige maand en per categorie, voor elke maand.
