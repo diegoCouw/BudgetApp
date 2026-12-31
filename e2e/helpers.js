@@ -61,7 +61,13 @@ class Device {
   async quit() { await this.context.pages()[0].waitForTimeout(2500); await this.context.close(); }
 }
 
-const version = page => page.evaluate(() => APP_VERSION);
+// Pagina en scripts moeten altijd van dezelfde versie zijn
+async function version(page) {
+  const v = await page.evaluate(() => ({ html: document.documentElement.dataset.version, js: APP_VERSION,
+    worker: performance.getEntriesByType('navigation').map(n => n.workerStart), controlled: !!navigator.serviceWorker.controller }));
+  playwright.expect(v.html, JSON.stringify(v)).toBe(v.js);
+  return v.js;
+}
 // waitForFunction wacht niet op een async functie, expect.poll met evaluate wel
 const waitForOffline = page => playwright.expect.poll(() => page.evaluate(async () => {
   const reg = await navigator.serviceWorker.getRegistration();

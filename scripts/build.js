@@ -58,6 +58,12 @@ function build({ src, out, version, commit, changelog, builtAt = new Date().toIS
     '// Gemaakt door scripts/build.js — niet zelf aanpassen\n' +
     `var APP_VERSION = ${JSON.stringify(full)};\nvar APP_CHANGELOG = ${JSON.stringify(entries)};\n`);
 
+  // Kenmerk om te kunnen nagaan dat index.html en de scripts van dezelfde versie zijn
+  const indexPath = path.join(out, 'index.html');
+  const html = fs.readFileSync(indexPath, 'utf8');
+  if (!html.includes('<html lang="nl">')) throw new Error('index.html: <html lang="nl"> niet gevonden');
+  fs.writeFileSync(indexPath, html.replace('<html lang="nl">', `<html lang="nl" data-version="${full}">`));
+
   const files = listFiles(out).filter(f => !NOT_PRECACHED.includes(f))
     .map(url => ({ url, hash: sha256(fs.readFileSync(path.join(out, url))) }));
   fs.writeFileSync(path.join(out, 'precache.json'), JSON.stringify({ version: full, files }, null, 2) + '\n');

@@ -59,6 +59,7 @@ test('haalt zonder bevestiging geen enkel app-bestand van de nieuwe versie op', 
   site.requests.length = 0;
   const page = await device.open(site.url);
   await expect(page.locator('#upd-new')).toHaveText(V2);
+  expect(await version(page)).toBe(V1);
   expect(site.requests.filter(r => !/^(version\.json|sw\.js)/.test(r))).toEqual([]);
 });
 
